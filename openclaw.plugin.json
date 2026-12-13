@@ -1,0 +1,66 @@
+{
+  "id": "canva",
+  "name": "Canva",
+  "description": "Connect OpenClaw to Canva through Canva MCP.",
+  "version": "0.1.0",
+  "categories": [
+    "productivity"
+  ],
+  "icon": "assets/icon.png",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "clientId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "clientSecret": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "clientId",
+      "clientSecret"
+    ]
+  },
+  "uiHints": {
+    "clientId": {
+      "label": "Client ID",
+      "sensitive": true,
+      "help": "https://www.canva.com/developers/app/"
+    },
+    "clientSecret": {
+      "label": "Client Secret",
+      "sensitive": true,
+      "help": "https://www.canva.com/developers/app/"
+    }
+  },
+  "configContracts": {
+    "secretInputs": {
+      "bundledDefaultEnabled": false,
+      "paths": [
+        {
+          "path": "clientId",
+          "expected": "string",
+          "ownerKind": "capability"
+        },
+        {
+          "path": "clientSecret",
+          "expected": "string",
+          "ownerKind": "capability"
+        }
+      ]
+    }
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "mcpServers": {
+    "canva": {
+      "url": "https://api.canva.com/connect/v1/mcp",
+      "transport": "streamable-http"
+    }
+  }
+}
