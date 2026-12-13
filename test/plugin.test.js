@@ -1,7 +1,7 @@
-import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import {deriveRedirectUri,createOAuthState,authorizationUrl,consumeCallback,exchangeCode,normalizeTokens,TOKEN_URL} from '../src/oauth.js';import {resolveCanvaConnection} from '../src/mcp.js';
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import {deriveRedirectUri,createOAuthState,authorizationUrl,consumeCallback,exchangeCode,normalizeTokens,TOKEN_URL} from '../src/oauth.js';import {resolveCanvaConnection} from '../src/mcp.js';import {registerCanvaPlugin} from '../index.js';
 const m=JSON.parse(await fs.readFile(new URL('../openclaw.plugin.json',import.meta.url)));
 test('manifest object shape and masked required secrets',()=>{assert.deepEqual(m.configSchema.required,['clientId','clientSecret']);for(const k of ['clientId','clientSecret'])assert.equal(m.uiHints[k].sensitive,true);assert.equal(typeof m.mcpServers,'object');assert.deepEqual(m.mcpServers.canva,{url:'https://api.canva.com/connect/v1/mcp',transport:'streamable-http'});assert.equal(m.mcpServers.canva.enabledWhen,undefined)});
-test('callback route contract is plugin exact',async()=>{const s=await fs.readFile(new URL('../index.js',import.meta.url),'utf8');assert.match(s,/registerHttpRoute\(\{path:CALLBACK_PATH,auth:'plugin'/);assert.doesNotMatch(s,/auth:'gateway'/);assert.match(s,/transactions\.consume\(q\.state\)/);assert.match(s,/tokens\.register\(result\.requesterId,t\)/)});
+test('OAuth routes have exact auth contracts',async()=>{const s=await fs.readFile(new URL('../index.js',import.meta.url),'utf8');assert.match(s,/registerHttpRoute\(\{path:'\/oauth\/mcp\/canva\/connect',auth:'gateway',match:'exact'/);assert.match(s,/registerHttpRoute\(\{path:CALLBACK_PATH,auth:'plugin',match:'exact'/);assert.match(s,/res\.statusCode=302/);assert.match(s,/res\.setHeader\('Location',location\)/);assert.match(s,/transactions\.consume\(q\.state\)/);assert.match(s,/tokens\.register\(result\.requesterId,t\)/)});
 test('production callback URL',()=>{assert.equal(deriveRedirectUri('https://claw.podjetni.si/'),'https://claw.podjetni.si/oauth/mcp/callback');assert.throws(()=>deriveRedirectUri('http://localhost:3000'))});
 test('PKCE and atomic consume model',()=>{const t=createOAuthState({now:0,requesterId:'person-1'});const u=new URL(authorizationUrl({clientId:'id',redirectUri:'https://x/cb',transaction:t}));assert.equal(u.searchParams.get('code_challenge_method'),'S256');assert.equal(consumeCallback({query:{state:t.state,code:'c'},transaction:t,now:1}).requesterId,'person-1');assert.throws(()=>consumeCallback({query:{state:t.state,code:'c'},transaction:t,now:1}))});
 test('official store methods only and requesterSenderId isolation',async()=>{const calls=[];const rows=new Map([['person-a',{accessToken:'tok',expiresAt:Date.now()+3600000}]]);const store={lookup:async k=>(calls.push(['lookup',k]),rows.get(k)),observe:async k=>({value:rows.get(k),comparison:'v'}),compareAndApply:async()=>({status:'applied'}),register:async()=>{},registerIfAbsent:async()=>{},consume:async()=>{},delete:async()=>{}};assert.deepEqual(await resolveCanvaConnection({store,context:{requesterSenderId:'person-a'}}),{url:'https://api.canva.com/connect/v1/mcp',headers:{Authorization:'Bearer tok'}});assert.deepEqual(await resolveCanvaConnection({store,context:{requesterSenderId:'person-b'}}),null);assert.deepEqual(calls,[['lookup','person-a'],['lookup','person-b']])});
@@ -25,11 +25,14 @@ test('actual entry registers host contracts through exact OpenClaw package resol
     registerGatewayMethod: (name, handler, options) => methods.push({ name, handler, options }),
   };
   entry.register(api);
-  assert.deepEqual(routes.map(x => ({ path: x.path, auth: x.auth, match: x.match })), [{ path: '/oauth/mcp/callback', auth: 'plugin', match: 'exact' }]);
+  assert.deepEqual(routes.map(x => ({ path: x.path, auth: x.auth, match: x.match })), [{ path: '/oauth/mcp/canva/connect', auth: 'gateway', match: 'exact' }, { path: '/oauth/mcp/callback', auth: 'plugin', match: 'exact' }]);
   assert.deepEqual(resolvers.map(x => x.serverName), ['canva']);
   assert.deepEqual(stores, [{ namespace: 'canva-tokens', maxEntries: 100, overflowPolicy: 'reject-new' }, { namespace: 'canva-oauth-transactions', maxEntries: 100, defaultTtlMs: 600000, overflowPolicy: 'reject-new' }]);
   assert.deepEqual(methods.map(x => [x.name, x.options.scope]), [['canva.connect', 'operator.read'], ['canva.signout', 'operator.read']]);
   assert.equal(api.canva, undefined); assert.equal(api.tools, undefined);
+  const unauthenticated = { statusCode: 0, body: '', headers: {}, setHeader(k,v) { this.headers[k] = v; }, end(x = '') { this.body = x; } };
+  await routes[0].handler({ method: 'GET', url: '/oauth/mcp/canva/connect' }, unauthenticated);
+  assert.equal(unauthenticated.statusCode, 401);
 });
 
 test('callback handler consumes a state only once under concurrent delivery', async () => {
@@ -40,4 +43,20 @@ test('callback handler consumes a state only once under concurrent delivery', as
   const api = { pluginConfig: { clientId: 'id', clientSecret: 'secret' }, runtime: { state: { openKeyedStoreV2: options => { const s = options.namespace.includes('transactions') ? { consume: async () => { await new Promise(r => setTimeout(r, 5)); if (consumed) return null; consumed = true; return tx; }, registerIfAbsent: async () => true } : { register: async () => { registrations++; } }; stores.push(s); return s; } }, config: { current: () => ({ gateway: { publicOrigin: 'https://example.test' } }) } }, registerGatewayMethod: () => {}, registerMcpServerConnectionResolver: () => {}, registerHttpRoute: r => stores.route = r };
   entry.register(api); const fetchImpl = globalThis.fetch; globalThis.fetch = async () => { exchanges++; return { ok: true, json: async () => ({ access_token: 'a', expires_in: 3600 }) }; };
   try { const response = () => ({ statusCode: 0, body: '', end(x) { this.body = x; } }); const a = response(), b = response(); await Promise.all([stores.route.handler({ url: '/oauth/mcp/callback?state=same&code=c' }, a), stores.route.handler({ url: '/oauth/mcp/callback?state=same&code=c' }, b)]); assert.equal(exchanges, 1); assert.equal(registrations, 1); assert.equal([a.statusCode, b.statusCode].filter(x => x === 200).length, 1); } finally { globalThis.fetch = fetchImpl; }
+});
+
+test('connect route enforces GET and authenticated redirect contract', async () => {
+  let registered, current = 0, revalidated = 0;
+  const authority = { assertCurrent(){ current++; }, async revalidate(){ revalidated++; } };
+  const routes = [];
+  const api = { pluginConfig: { clientId: 'configured-id', clientSecret: 'secret' }, runtime: { state: { openKeyedStoreV2: options => options.namespace.includes('transactions') ? { registerIfAbsent: async (state, tx) => (registered = { state, tx }, true) } : { register: async () => {} } }, config: { current: () => ({ gateway: { publicOrigin: 'https://example.test' } }) } }, registerGatewayMethod: () => {}, registerMcpServerConnectionResolver: () => {}, registerHttpRoute: r => routes.push(r) };
+  registerCanvaPlugin(api, { authorityProvider: () => ({ authority, id: 'person-42' }) });
+  const response = () => ({ statusCode: 0, headers: {}, body: 'unset', setHeader(k,v){ this.headers[k] = v }, end(x){ this.body = x ?? '' } });
+  const post = response(); await routes[0].handler({ method: 'POST' }, post);
+  assert.equal(post.statusCode, 405); assert.equal(post.headers.Allow, 'GET'); assert.equal(post.body, ''); assert.equal(registered, undefined); assert.equal(current, 0);
+  const get = response(); await routes[0].handler({ method: 'GET' }, get);
+  assert.equal(get.statusCode, 302); assert.equal(get.body, ''); assert.equal(current, 2); assert.equal(revalidated, 1);
+  assert.equal(registered.tx.requesterId, 'person-42'); assert.equal(registered.state, registered.tx.state);
+  const u = new URL(get.headers.Location); assert.equal(u.origin + u.pathname, 'https://www.canva.com/api/oauth/authorize');
+  assert.equal(u.searchParams.get('client_id'), 'configured-id'); assert.equal(u.searchParams.get('redirect_uri'), 'https://example.test/oauth/mcp/callback'); assert.equal(u.searchParams.get('state'), registered.state); assert.equal(u.searchParams.get('code_challenge_method'), 'S256'); assert.ok(u.searchParams.get('code_challenge')); assert.equal(u.searchParams.get('client_secret'), null);
 });
