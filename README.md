@@ -1,6 +1,6 @@
 # Canva OpenClaw plugin
 
-Display name: **Canva**. Uses the real Canva MCP server at https://api.canva.com/connect/v1/mcp and OAuth authorization-code + PKCE S256.
+Display name: **Canva**. Uses the real Canva MCP server at https://api.canva.com/connect/v1/mcp and OAuth authorization-code + PKCE S256. The integration follows Canva protected-resource metadata (https://api.canva.com/.well-known/oauth-protected-resource/connect/v1/mcp) and authorization-server metadata (https://www.canva.com/.well-known/oauth-authorization-server).
 
 ## Setup
 Register https://claw.podjetni.si/oauth/mcp/callback as the exact Canva redirect URL. The callback route is exactly /oauth/mcp/callback and is registered through the auth plugin; nginx/auth proxy must allow this exact callback path through. An already-authenticated browser currently passes this route, but proxy behavior must be verified in each deployment. No prefix route is used.

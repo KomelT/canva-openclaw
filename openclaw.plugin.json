@@ -2,7 +2,7 @@
   "id": "canva",
   "name": "Canva",
   "description": "Connect OpenClaw to Canva through Canva MCP.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "categories": [
     "productivity"
   ],
@@ -16,8 +16,10 @@
         "minLength": 1
       },
       "clientSecret": {
-        "type": "string",
-        "minLength": 1
+        "anyOf": [
+          { "type": "string", "minLength": 1 },
+          { "type": "object", "additionalProperties": false, "properties": { "source": { "type": "string", "enum": ["env", "file", "exec", "store"] }, "provider": { "type": "string", "minLength": 1 }, "id": { "type": "string", "minLength": 1 } }, "required": ["source", "provider", "id"] }
+        ]
       }
     },
     "required": [
@@ -48,7 +50,7 @@
         },
         {
           "path": "clientSecret",
-          "expected": "string",
+          "expected": "stringOrSecretRef",
           "ownerKind": "capability"
         }
       ]
