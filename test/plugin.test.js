@@ -27,7 +27,7 @@ test('actual entry registers host contracts through exact OpenClaw package resol
   entry.register(api);
   assert.deepEqual(routes.map(x => ({ path: x.path, auth: x.auth, match: x.match })), [{ path: '/oauth/mcp/canva/connect', auth: 'gateway', match: 'exact' }, { path: '/oauth/mcp/canva/callback', auth: 'plugin', match: 'exact' }]);
   assert.deepEqual(resolvers.map(x => x.serverName), ['canva']);
-  assert.deepEqual(stores, [{ namespace: 'canva-tokens', maxEntries: 100, overflowPolicy: 'reject-new' }, { namespace: 'canva-oauth-transactions', maxEntries: 100, defaultTtlMs: 600000, overflowPolicy: 'reject-new' }]);
+  assert.deepEqual(stores, [{ namespace: 'canva-tokens', retention: 'retained' }, { namespace: 'canva-oauth-transactions', maxEntries: 100, defaultTtlMs: 600000, overflowPolicy: 'reject-new' }]);
   assert.deepEqual(methods.map(x => [x.name, x.options.scope]), [['canva.connect', 'operator.read'], ['canva.signout', 'operator.read']]);
   assert.equal(api.canva, undefined); assert.equal(api.tools, undefined);
   const unauthenticated = { statusCode: 0, body: '', headers: {}, setHeader(k,v) { this.headers[k] = v; }, end(x = '') { this.body = x; } };
