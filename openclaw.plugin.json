@@ -2,7 +2,7 @@
   "id": "canva",
   "name": "Canva",
   "description": "Connect OpenClaw to Canva through Canva MCP.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "categories": [
     "productivity"
   ],

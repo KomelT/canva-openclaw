@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-export const CANVA_MCP_URL='https://api.canva.com/connect/v1/mcp', AUTHORIZE_URL='https://www.canva.com/api/oauth/authorize', TOKEN_URL='https://api.canva.com/auth/v1/oauth/token', CALLBACK_PATH='/oauth/mcp/callback';
+export const CANVA_MCP_URL='https://api.canva.com/connect/v1/mcp', AUTHORIZE_URL='https://www.canva.com/api/oauth/authorize', TOKEN_URL='https://api.canva.com/auth/v1/oauth/token', CALLBACK_PATH='/oauth/mcp/canva/callback';
 export const CANVA_SCOPES='profile:read design:meta:read design:content:write design:content:read folder:read folder:write brandtemplate:content:read brandtemplate:meta:read brandtemplate:content:write comment:write comment:read asset:read asset:write brandkit:read help:answers:read help:answers:write';
 export function isSecretRef(value){return value&&typeof value==='object'&&!Array.isArray(value)&&value.source&&['env','file','exec','store'].includes(value.source)&&typeof value.provider==='string'&&value.provider.length>0&&typeof value.id==='string'&&value.id.length>0&&Object.keys(value).length===3}
 export const configured=c=>typeof c?.clientId==='string'&&c.clientId.trim()!==''&&((typeof c?.clientSecret==='string'&&c.clientSecret.trim()!=='')||isSecretRef(c?.clientSecret));
