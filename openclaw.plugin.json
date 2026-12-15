@@ -2,7 +2,7 @@
   "id": "canva",
   "name": "Canva",
   "description": "Connect OpenClaw to Canva through Canva MCP.",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "categories": [
     "productivity"
   ],
@@ -17,8 +17,38 @@
       },
       "clientSecret": {
         "anyOf": [
-          { "type": "string", "minLength": 1 },
-          { "type": "object", "additionalProperties": false, "properties": { "source": { "type": "string", "enum": ["env", "file", "exec", "store"] }, "provider": { "type": "string", "minLength": 1 }, "id": { "type": "string", "minLength": 1 } }, "required": ["source", "provider", "id"] }
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "env",
+                  "file",
+                  "exec",
+                  "store"
+                ]
+              },
+              "provider": {
+                "type": "string",
+                "minLength": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "source",
+              "provider",
+              "id"
+            ]
+          }
         ]
       }
     },
@@ -64,5 +94,18 @@
       "url": "https://api.canva.com/connect/v1/mcp",
       "transport": "streamable-http"
     }
+  },
+  "uiCapabilities": [
+    "page",
+    "navigation"
+  ],
+  "controlUi": {
+    "entry": "dist/control-ui/22771a97edcfcc1563139dc652e3cf966dd0a2a7c43a54f5ab4027015e0bc6c8/index.js",
+    "styles": [
+      "dist/control-ui/22771a97edcfcc1563139dc652e3cf966dd0a2a7c43a54f5ab4027015e0bc6c8/index.css"
+    ]
+  },
+  "contracts": {
+    "tools": []
   }
 }

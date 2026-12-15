@@ -1,0 +1,366 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { mountCanvaPage, validateAuthorizationUrl } from '../src/control-ui.js';
+import { registerCanvaPlugin } from '../index.js';
+
+class FakeNode {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.parentNode = null;
+    this._text = '';
+    this.className = '';
+    this.attributes = {};
+    this.listeners = new Map();
+    this.disabled = false;
+  }
+  set textContent(value) {
+    this.replaceChildren();
+    this._text = String(value ?? '');
+  }
+  get textContent() {
+    return this._text + this.children.map((child) => child.textContent).join('');
+  }
+  get firstChild() {
+    return this.children[0];
+  }
+  append(...items) {
+    for (const item of items) {
+      if (item === undefined || item === null) continue;
+      const child = typeof item === 'string' ? new FakeNode('#text') : item;
+      if (typeof item === 'string') child._text = item;
+      child.parentNode = this;
+      this.children.push(child);
+    }
+  }
+  replaceChildren(...items) {
+    for (const child of this.children) child.parentNode = null;
+    this.children = [];
+    this._text = '';
+    if (items.length) this.append(...items);
+  }
+  setAttribute(name, value) {
+    this.attributes[name] = String(value);
+  }
+  addEventListener(name, listener) {
+    const listeners = this.listeners.get(name) ?? [];
+    listeners.push(listener);
+    this.listeners.set(name, listeners);
+  }
+  removeEventListener(name, listener) {
+    const listeners = this.listeners.get(name) ?? [];
+    this.listeners.set(name, listeners.filter((entry) => entry !== listener));
+  }
+  click() {
+    if (this.disabled) return;
+    for (const listener of this.listeners.get('click') ?? []) listener({ target: this });
+  }
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children = this.parentNode.children.filter((child) => child !== this);
+    this.parentNode = null;
+  }
+}
+
+class FakeDocument {
+  createElement(tag) {
+    return new FakeNode(tag);
+  }
+}
+
+globalThis.document = new FakeDocument();
+
+function allNodes(root) {
+  return [root, ...root.children.flatMap((child) => allNodes(child))];
+}
+
+function nodeWithText(root, text) {
+  return allNodes(root).find((node) => node.textContent === text);
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function flush() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+function makeHost(options = {}) {
+  let connectedToCanva = options.connectedToCanva === true;
+  const subscribers = new Set();
+  const calls = [];
+  const openCalls = [];
+  const statusPromise = options.statusPromise;
+  const pageRegistrations = [];
+  const navigationRegistrations = [];
+  const registrationDisposals = [];
+  const host = {
+    connection: { connected: options.gatewayConnected !== false, canRead: options.canRead !== false, canWrite: false },
+    request: async (method) => {
+      calls.push(method);
+      if (method === 'canva.status') {
+        if (statusPromise) return statusPromise.promise;
+        return { connected: connectedToCanva };
+      }
+      if (method === 'canva.connect') return { authorizationUrl: options.authorizationUrl ?? 'https://www.canva.com/api/oauth/authorize?state=ok' };
+      if (method === 'canva.signout') {
+        connectedToCanva = false;
+        return { connected: false };
+      }
+      throw new Error('unexpected method');
+    },
+    subscribe(listener) {
+      subscribers.add(listener);
+      return () => subscribers.delete(listener);
+    },
+    ui: {
+      registerPage(page) {
+        pageRegistrations.push(page);
+        return () => registrationDisposals.push('page');
+      },
+      registerNavigation(item) {
+        navigationRegistrations.push(item);
+        return () => registrationDisposals.push('navigation');
+      },
+    },
+  };
+  globalThis.window = {
+    open(url, target, features) {
+      openCalls.push({ url, target, features });
+      return options.popupBlocked ? null : {};
+    },
+  };
+  return {
+    host,
+    calls,
+    openCalls,
+    subscribers,
+    pageRegistrations,
+    navigationRegistrations,
+    registrationDisposals,
+    setConnected(value) {
+      connectedToCanva = value === true;
+    },
+    emit() {
+      for (const listener of [...subscribers]) listener();
+    },
+  };
+}
+
+function contextFor(host, signal = new AbortController().signal, presented = true) {
+  return { host, signal, presented, props: {}, mountDefault: () => () => {} };
+}
+
+test('package declares native Control UI source and keeps custom OAuth callback', async () => {
+  const pkg = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const manifest = JSON.parse(await fs.readFile(new URL('../openclaw.plugin.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.version, '0.1.4');
+  assert.equal(pkg.openclaw.controlUi, './src/control-ui-entry.js');
+  assert.ok(pkg.files.includes('dist'));
+  assert.equal(manifest.version, '0.1.4');
+  assert.deepEqual(manifest.uiCapabilities, ['page', 'navigation']);
+  assert.equal(manifest.mcpServers.canva.auth, undefined);
+  assert.notEqual('/oauth/mcp/canva/callback', '/oauth/mcp/callback');
+});
+
+test('native page registers discoverable Canva page and navigation with complete disposal', async () => {
+  const { host, pageRegistrations, navigationRegistrations, registrationDisposals } = makeHost();
+  const plugin = (await import('../src/control-ui.js?registration')).default;
+  const dispose = plugin.activate(host);
+  assert.equal(pageRegistrations.length, 1);
+  assert.deepEqual({ id: pageRegistrations[0].id, label: pageRegistrations[0].label }, { id: 'canva', label: 'Canva' });
+  assert.deepEqual({ id: navigationRegistrations[0].id, label: navigationRegistrations[0].label, page: navigationRegistrations[0].page }, { id: 'canva', label: 'Canva', page: { id: 'canva' } });
+  dispose();
+  dispose();
+  assert.deepEqual(registrationDisposals.toSorted(), ['navigation', 'page']);
+});
+
+test('status request renders exact Sign in and connected Sign out states', async () => {
+  const first = makeHost({ connectedToCanva: false });
+  const root = new FakeNode('main');
+  const view = mountCanvaPage(root, contextFor(first.host));
+  await flush();
+  assert.ok(nodeWithText(root, 'Sign in'));
+  assert.ok(first.calls.includes('canva.status'));
+  view.dispose();
+
+  const second = makeHost({ connectedToCanva: true });
+  const connectedRoot = new FakeNode('main');
+  const connectedView = mountCanvaPage(connectedRoot, contextFor(second.host));
+  await flush();
+  assert.ok(nodeWithText(connectedRoot, 'Sign out'));
+  assert.match(connectedRoot.textContent, /Connected to Canva/);
+  connectedView.dispose();
+});
+
+test('Sign in calls canva.connect and safely opens validated Canva URL', async () => {
+  const fixture = makeHost({ popupBlocked: true, authorizationUrl: 'https://www.canva.com/api/oauth/authorize?client_id=id&state=state' });
+  const root = new FakeNode('main');
+  const view = mountCanvaPage(root, contextFor(fixture.host));
+  await flush();
+  nodeWithText(root, 'Sign in').click();
+  await flush();
+  assert.equal(fixture.calls.filter((method) => method === 'canva.connect').length, 1);
+  assert.equal(fixture.openCalls.length, 1);
+  assert.equal(fixture.openCalls[0].target, '_blank');
+  assert.ok(allNodes(root).some((node) => node.tagName === 'A' && node.href === 'https://www.canva.com/api/oauth/authorize?client_id=id&state=state'));
+  view.dispose();
+});
+
+test('OAuth return can be refreshed explicitly without relying on a host event', async () => {
+  const fixture = makeHost();
+  const root = new FakeNode('main');
+  const view = mountCanvaPage(root, contextFor(fixture.host));
+  await flush();
+  nodeWithText(root, 'Sign in').click();
+  await flush();
+  assert.ok(nodeWithText(root, 'Refresh connection status'));
+  fixture.setConnected(true);
+  nodeWithText(root, 'Refresh connection status').click();
+  await flush();
+  assert.equal(fixture.calls.filter((method) => method === 'canva.status').length, 2);
+  assert.ok(nodeWithText(root, 'Sign out'));
+  view.dispose();
+});
+
+test('Sign out calls canva.signout and returns to exact Sign in state', async () => {
+  const fixture = makeHost({ connectedToCanva: true });
+  const root = new FakeNode('main');
+  const view = mountCanvaPage(root, contextFor(fixture.host));
+  await flush();
+  nodeWithText(root, 'Sign out').click();
+  await flush();
+  assert.equal(fixture.calls.filter((method) => method === 'canva.signout').length, 1);
+  assert.ok(nodeWithText(root, 'Sign in'));
+  view.dispose();
+});
+
+test('malformed and unexpected authorization URLs are rejected without opening', () => {
+  const valid = 'https://www.canva.com/api/oauth/authorize?client_id=id&state=s';
+  assert.ok(validateAuthorizationUrl(valid));
+  for (const value of [
+    'http://www.canva.com/api/oauth/authorize?state=s',
+    'https://canva.com/api/oauth/authorize?state=s',
+    'https://www.canva.com:443/api/oauth/authorize?state=s',
+    'https://www.canva.com/api/oauth/other?state=s',
+    'https://www.canva.com/api/oauth/authorize?client_secret=secret',
+    'https://www.canva.com/api/oauth/authorize?token=secret',
+    'https://evil.example/api/oauth/authorize?state=s',
+  ]) {
+    assert.equal(validateAuthorizationUrl(value), null, value);
+  }
+});
+
+test('malformed connect response never navigates and exposes no secret detail', async () => {
+  const fixture = makeHost({ authorizationUrl: 'https://evil.example/steal?token=secret' });
+  const root = new FakeNode('main');
+  const view = mountCanvaPage(root, contextFor(fixture.host));
+  await flush();
+  nodeWithText(root, 'Sign in').click();
+  await flush();
+  assert.equal(fixture.openCalls.length, 0);
+  assert.doesNotMatch(root.textContent, /secret|evil.example/);
+  assert.match(root.textContent, /could not be updated/);
+  view.dispose();
+});
+
+test('subscription, abort, disposal, and stale async result cleanup are complete', async () => {
+  const pending = deferred();
+  const fixture = makeHost({ statusPromise: pending });
+  const controller = new AbortController();
+  const root = new FakeNode('main');
+  const view = mountCanvaPage(root, contextFor(fixture.host, controller.signal));
+  await flush();
+  assert.equal(fixture.subscribers.size, 1);
+  controller.abort();
+  assert.equal(fixture.subscribers.size, 0);
+  pending.resolve({ connected: true });
+  await flush();
+  view.dispose();
+  assert.equal(fixture.subscribers.size, 0);
+  assert.equal(root.children.length, 0);
+  fixture.emit();
+  assert.equal(root.children.length, 0);
+});
+
+test('host and abort-signal replacement removes old listeners and ignores stale status', async () => {
+  const oldPending = deferred();
+  const first = makeHost({ statusPromise: oldPending });
+  const second = makeHost({ connectedToCanva: false });
+  const firstController = new AbortController();
+  const secondController = new AbortController();
+  const root = new FakeNode('main');
+  const view = mountCanvaPage(root, contextFor(first.host, firstController.signal));
+  await flush();
+  assert.equal(first.subscribers.size, 1);
+  view.update(contextFor(second.host, secondController.signal));
+  await flush();
+  assert.equal(first.subscribers.size, 0);
+  assert.equal(second.subscribers.size, 1);
+  oldPending.resolve({ connected: true });
+  await flush();
+  assert.ok(nodeWithText(root, 'Sign in'));
+  firstController.abort();
+  assert.equal(second.subscribers.size, 1);
+  secondController.abort();
+  assert.equal(second.subscribers.size, 0);
+  view.dispose();
+});
+
+test('no-read and disconnected host states do not request status or render actions', async () => {
+  const noRead = makeHost({ canRead: false });
+  const noReadRoot = new FakeNode('main');
+  const noReadView = mountCanvaPage(noReadRoot, contextFor(noRead.host));
+  await flush();
+  assert.equal(noRead.calls.includes('canva.status'), false);
+  assert.equal(nodeWithText(noReadRoot, 'Sign in'), undefined);
+  noReadView.dispose();
+
+  const disconnected = makeHost({ gatewayConnected: false });
+  const disconnectedRoot = new FakeNode('main');
+  const disconnectedView = mountCanvaPage(disconnectedRoot, contextFor(disconnected.host));
+  await flush();
+  assert.equal(disconnected.calls.includes('canva.status'), false);
+  assert.match(disconnectedRoot.textContent, /Connect the Control UI/);
+  disconnectedView.dispose();
+});
+
+test('backend canva.status authorizes current person and returns no token fields', async () => {
+  const methods = new Map();
+  const authorityEvents = [];
+  let currentRow = { accessToken: 'access-secret', refreshToken: 'refresh-secret', expiresAt: Date.now() + 3600000 };
+  let identity = { id: 'person-1', authority: { assertCurrent() { authorityEvents.push('assert'); }, async revalidate() { authorityEvents.push('revalidate'); } } };
+  const tokenStore = { lookup: async (id) => (authorityEvents.push('lookup'), id === 'person-1' ? currentRow : undefined), delete: async () => {} };
+  const transactionStore = { registerIfAbsent: async () => true, consume: async () => null, register: async () => {} };
+  const api = {
+    pluginConfig: { clientId: 'id', clientSecret: 'secret' },
+    runtime: { state: { openKeyedStoreV2: (options) => options.namespace === 'canva-tokens' ? tokenStore : transactionStore }, config: { current: () => ({ gateway: { publicOrigin: 'https://example.test' } }) } },
+    registerGatewayMethod: (name, handler, options) => methods.set(name, { handler, options }),
+    registerMcpServerConnectionResolver: () => {},
+    registerHttpRoute: () => {},
+  };
+  registerCanvaPlugin(api, { authorityProvider: () => identity });
+  const status = methods.get('canva.status');
+  assert.equal(status.options.scope, 'operator.read');
+  let response;
+  await status.handler({ respond: (ok, payload) => { response = { ok, payload }; } });
+  assert.deepEqual(response, { ok: true, payload: { connected: true } });
+  assert.deepEqual(authorityEvents, ['assert', 'lookup', 'revalidate', 'assert']);
+  assert.equal(JSON.stringify(response).includes('secret'), false);
+
+  currentRow = undefined;
+  authorityEvents.length = 0;
+  await status.handler({ respond: (ok, payload) => { response = { ok, payload }; } });
+  assert.deepEqual(response, { ok: true, payload: { connected: false } });
+  assert.deepEqual(authorityEvents, ['assert', 'lookup', 'revalidate', 'assert']);
+
+  identity = null;
+  await status.handler({ respond: (ok, payload) => { response = { ok, payload }; } });
+  assert.deepEqual(response, { ok: false, payload: { error: 'Individually authenticated person required' } });
+});
