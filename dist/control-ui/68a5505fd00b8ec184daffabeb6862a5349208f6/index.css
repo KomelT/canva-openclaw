@@ -1,0 +1,39 @@
+.canva-control-ui {
+  box-sizing: border-box;
+  display: grid;
+  gap: 1rem;
+  max-width: 46rem;
+  padding: 1.5rem;
+}
+
+.canva-control-ui *,
+.canva-control-ui *::before,
+.canva-control-ui *::after {
+  box-sizing: inherit;
+}
+
+.canva-control-ui__header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.canva-control-ui__heading p,
+.canva-control-ui__muted {
+  color: var(--muted, #667085);
+}
+
+.canva-control-ui__status,
+.canva-control-ui__error {
+  margin: 0;
+}
+
+.canva-control-ui__error {
+  color: var(--danger, #b42318);
+}
+
+.canva-control-ui__fallback {
+  overflow-wrap: anywhere;
+}

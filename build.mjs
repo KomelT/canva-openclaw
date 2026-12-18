@@ -1,0 +1,30 @@
+import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, rm, rename, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const root = new URL('./', import.meta.url).pathname;
+const cssSource = await readFile(new URL('./src/control-ui.css', import.meta.url));
+const buildOptions = JSON.stringify({ bundle: true, format: 'esm', minify: true, sourcemap: false, external: ['openclaw/*'] });
+const staging = join(tmpdir(), 'openclaw-canva-build-' + process.pid);
+const stagedBundle = join(staging, 'index.js');
+await rm(staging, { recursive: true, force: true });
+await mkdir(staging, { recursive: true });
+try {
+  await build({ entryPoints: [new URL('./src/control-ui-entry.js', import.meta.url).pathname], bundle: true, format: 'esm', minify: true, outfile: stagedBundle, sourcemap: false, absWorkingDir: root, external: ['openclaw/*'] });
+  const bundled = await readFile(stagedBundle);
+  const hash = createHash('sha256').update(bundled).update(cssSource).update(buildOptions).digest('hex').slice(0, 40);
+  const stagedDist = join(staging, 'dist');
+  const outDir = join(stagedDist, 'control-ui', hash);
+  await mkdir(outDir, { recursive: true });
+  await writeFile(join(outDir, 'index.js'), bundled);
+  await writeFile(join(outDir, 'index.css'), cssSource);
+  const manifestUrl = new URL('./openclaw.plugin.json', import.meta.url);
+  const manifest = JSON.parse(await readFile(manifestUrl, 'utf8'));
+  manifest.controlUi = { entry: 'dist/control-ui/' + hash + '/index.js', styles: ['dist/control-ui/' + hash + '/index.css'] };
+  const manifestTemp = join(staging, 'openclaw.plugin.json');
+  await writeFile(manifestTemp, JSON.stringify(manifest, null, 2) + '\n');
+  await rm(new URL('./dist/', import.meta.url), { recursive: true, force: true });
+  await rename(stagedDist, new URL('./dist/', import.meta.url).pathname);
+  await rename(manifestTemp, new URL('./openclaw.plugin.json', import.meta.url).pathname);
+} finally { await rm(staging, { recursive: true, force: true }); }

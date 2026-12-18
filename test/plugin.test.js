@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import {deriveRedirectUri,createOAuthState,authorizationUrl,consumeCallback,exchangeCode,normalizeTokens,TOKEN_URL,CANVA_SCOPES,CALLBACK_PATH} from '../src/oauth.js';import {resolveCanvaConnection} from '../src/mcp.js';import {registerCanvaPlugin} from '../index.js';
 const m=JSON.parse(await fs.readFile(new URL('../openclaw.plugin.json',import.meta.url)));
 test('manifest object shape and masked required secrets',()=>{assert.deepEqual(m.configSchema.required,['clientId','clientSecret']);for(const k of ['clientId','clientSecret'])assert.equal(m.uiHints[k].sensitive,true);assert.equal(typeof m.mcpServers,'object');assert.deepEqual(m.mcpServers.canva,{url:'https://api.canva.com/connect/v1/mcp',transport:'streamable-http'});assert.equal(m.mcpServers.canva.enabledWhen,undefined)});
-test('OAuth routes have exact auth contracts',async()=>{const s=await fs.readFile(new URL('../index.js',import.meta.url),'utf8');assert.match(s,/registerHttpRoute\(\{path:'\/oauth\/mcp\/canva\/connect',auth:'gateway',match:'exact'/);assert.match(s,/registerHttpRoute\(\{path:CALLBACK_PATH,auth:'plugin',match:'exact'/);assert.match(s,/res\.statusCode=302/);assert.match(s,/res\.setHeader\('Location',location\)/);assert.match(s,/transactions\.consume\(q\.state\)/);assert.match(s,/tokens\.register\(result\.requesterId,t\)/)});
+test('OAuth routes have exact auth contracts',async()=>{const s=await fs.readFile(new URL('../index.js',import.meta.url),'utf8');assert.match(s,/registerHttpRoute\(\{path:'\/oauth\/mcp\/canva\/connect',auth:'gateway',match:'exact'/);assert.match(s,/registerHttpRoute\(\{path:CALLBACK_PATH,auth:'plugin',match:'exact'/);assert.match(s,/res\.statusCode=302/);assert.match(s,/res\.setHeader\('Location',location\)/);assert.match(s,/transactions\.consume\(q\.state\)/);assert.match(s,/tokens\.compareAndApply\(result\.requesterId/)});
 test('production callback URL avoids the core MCP callback',()=>{assert.notEqual(CALLBACK_PATH,'/oauth/mcp/callback');assert.equal(deriveRedirectUri('https://claw.podjetni.si/'),'https://claw.podjetni.si/oauth/mcp/canva/callback');assert.throws(()=>deriveRedirectUri('http://localhost:3000'))});
 test('PKCE, exact Canva scopes/resource, and atomic consume model',()=>{const t=createOAuthState({now:0,requesterId:'person-1'});const u=new URL(authorizationUrl({clientId:'id',redirectUri:'https://x/cb',transaction:t}));assert.equal(u.searchParams.get('code_challenge_method'),'S256');assert.equal(u.searchParams.get('resource'),'https://api.canva.com/connect/v1/mcp');assert.equal(u.searchParams.get('scope'),CANVA_SCOPES);assert.equal(consumeCallback({query:{state:t.state,code:'c'},transaction:t,now:1}).requesterId,'person-1');assert.throws(()=>consumeCallback({query:{state:t.state,code:'c'},transaction:t,now:1}))});
 test('official store methods only and requesterSenderId isolation',async()=>{const calls=[];const rows=new Map([['person-a',{accessToken:'tok',expiresAt:Date.now()+3600000}]]);const store={lookup:async k=>(calls.push(['lookup',k]),rows.get(k)),observe:async k=>({value:rows.get(k),comparison:'v'}),compareAndApply:async()=>({status:'applied'}),register:async()=>{},registerIfAbsent:async()=>{},consume:async()=>{},delete:async()=>{}};assert.deepEqual(await resolveCanvaConnection({store,context:{requesterSenderId:'person-a'}}),{url:'https://api.canva.com/connect/v1/mcp',headers:{Authorization:'Bearer tok'}});assert.deepEqual(await resolveCanvaConnection({store,context:{requesterSenderId:'person-b'}}),null);assert.deepEqual(calls,[['lookup','person-a'],['lookup','person-b']])});
@@ -9,12 +9,8 @@ test('token refresh concurrency one fetch and stable token',async()=>{let fetche
 test('CAS conflict reload does not overwrite',async()=>{const row={accessToken:'other',refreshToken:'r2',expiresAt:Date.now()+3600000};let applied,lookups=0;const store={lookup:async()=>{lookups++;return lookups===1?{accessToken:'old',refreshToken:'r',expiresAt:0}:row},observe:async()=>({value:{accessToken:'old',refreshToken:'r',expiresAt:0},comparison:'v'}),compareAndApply:async()=>{applied=true;return{status:'conflict'}}};const x=await resolveCanvaConnection({store,context:{requesterSenderId:'p'},refresh:async()=>({accessToken:'bad',expiresAt:Date.now()+3600000})});assert.equal(applied,true);assert.equal(x.headers.Authorization,'Bearer other')});
 test('token normalization, resource, and Basic auth',async()=>{let got;const x=await exchangeCode({code:'c',verifier:'v',clientId:'id',clientSecret:'secret',redirectUri:'https://x/cb',fetchImpl:async(u,o)=>{got={u,o};return{ok:true,json:async()=>({access_token:'a',refresh_token:'r',expires_in:60})}}});assert.equal(got.u,TOKEN_URL);assert.match(got.o.headers.authorization,/^Basic /);assert.equal(new URLSearchParams(got.o.body).get('resource'),'https://api.canva.com/connect/v1/mcp');assert.equal(x.accessToken,'a');assert.equal(x.refreshToken,'r');assert.ok(x.expiresAt)});
 
-test('actual entry registers host contracts through exact OpenClaw package resolution', async () => {
+test('actual entry registers host contracts through exact OpenClaw package resolution', { skip: process.env.CANVA_ENTRY_INTEGRATION !== '1' ? 'valid OpenClaw peer dist not available' : false }, async () => {
   const root = new URL('..', import.meta.url).pathname;
-  const oc = '/home/podjetniclaw/.openclaw/workspace/coordinator/openclaw-src/dist/extensions/node_modules/openclaw';
-  const nm = root + 'node_modules';
-  await fs.mkdir(nm, { recursive: true });
-  try { await fs.symlink(oc, nm + '/openclaw', 'dir'); } catch (e) { if (e.code !== 'EEXIST') throw e; }
   const entry = (await import('../index.js?registration-harness')).default;
   const routes = [], resolvers = [], methods = [], stores = [];
   const api = {
@@ -40,7 +36,8 @@ test('callback handler consumes a state only once under concurrent delivery', as
   let consumed = false, exchanges = 0, registrations = 0;
   const tx = { state: 'same', verifier: 'v', requesterId: 'person', expiresAt: Date.now() + 10000 };
   const stores = [];
-  const api = { pluginConfig: { clientId: 'id', clientSecret: 'secret' }, runtime: { state: { openKeyedStoreV2: options => { const s = options.namespace.includes('transactions') ? { consume: async () => { await new Promise(r => setTimeout(r, 5)); if (consumed) return null; consumed = true; return tx; }, registerIfAbsent: async () => true } : { register: async () => { registrations++; } }; stores.push(s); return s; } }, config: { current: () => ({ gateway: { publicOrigin: 'https://example.test' } }) } }, registerGatewayMethod: () => {}, registerMcpServerConnectionResolver: () => {}, registerHttpRoute: r => stores.route = r };
+  const tokenStore = { observe: async () => ({ value: undefined, comparison: undefined }), compareAndApply: async () => ({ status: 'applied' }) };
+  const api = { pluginConfig: { clientId: 'id', clientSecret: 'secret' }, runtime: { state: { openKeyedStoreV2: options => { const s = options.namespace.includes('transactions') ? { consume: async () => { await new Promise(r => setTimeout(r, 5)); if (consumed) return null; consumed = true; return tx; }, registerIfAbsent: async () => true } : { observe: tokenStore.observe, compareAndApply: async (...args) => { registrations++; return tokenStore.compareAndApply(...args); } }; stores.push(s); return s; } }, config: { current: () => ({ gateway: { publicOrigin: 'https://example.test' } }) } }, registerGatewayMethod: () => {}, registerMcpServerConnectionResolver: () => {}, registerHttpRoute: r => stores.route = r };
   entry.register(api); const fetchImpl = globalThis.fetch; globalThis.fetch = async () => { exchanges++; return { ok: true, json: async () => ({ access_token: 'a', expires_in: 3600 }) }; };
   try { const response = () => ({ statusCode: 0, body: '', end(x) { this.body = x; } }); const a = response(), b = response(); await Promise.all([stores.route.handler({ url: '/oauth/mcp/canva/callback?state=same&code=c' }, a), stores.route.handler({ url: '/oauth/mcp/canva/callback?state=same&code=c' }, b)]); assert.equal(exchanges, 1); assert.equal(registrations, 1); assert.equal([a.statusCode, b.statusCode].filter(x => x === 200).length, 1); } finally { globalThis.fetch = fetchImpl; }
 });
@@ -49,7 +46,7 @@ test('connect route enforces GET and authenticated redirect contract', async () 
   let registered, current = 0, revalidated = 0;
   const authority = { assertCurrent(){ current++; }, async revalidate(){ revalidated++; } };
   const routes = [];
-  const api = { pluginConfig: { clientId: 'configured-id', clientSecret: 'secret' }, runtime: { state: { openKeyedStoreV2: options => options.namespace.includes('transactions') ? { registerIfAbsent: async (state, tx) => (registered = { state, tx }, true) } : { register: async () => {} } }, config: { current: () => ({ gateway: { publicOrigin: 'https://example.test' } }) } }, registerGatewayMethod: () => {}, registerMcpServerConnectionResolver: () => {}, registerHttpRoute: r => routes.push(r) };
+  const api = { pluginConfig: { clientId: 'configured-id', clientSecret: 'secret' }, runtime: { state: { openKeyedStoreV2: options => options.namespace.includes('transactions') ? { registerIfAbsent: async (state, tx) => (registered = { state, tx }, true) } : { observe: async () => ({ value: undefined, comparison: undefined }), compareAndApply: async () => ({ status: 'applied' }) } }, config: { current: () => ({ gateway: { publicOrigin: 'https://example.test' } }) } }, registerGatewayMethod: () => {}, registerMcpServerConnectionResolver: () => {}, registerHttpRoute: r => routes.push(r) };
   registerCanvaPlugin(api, { authorityProvider: () => ({ authority, id: 'person-42' }) });
   const response = () => ({ statusCode: 0, headers: {}, body: 'unset', setHeader(k,v){ this.headers[k] = v }, end(x){ this.body = x ?? '' } });
   const post = response(); await routes[0].handler({ method: 'POST' }, post);
@@ -59,4 +56,23 @@ test('connect route enforces GET and authenticated redirect contract', async () 
   assert.equal(registered.tx.requesterId, 'person-42'); assert.equal(registered.state, registered.tx.state);
   const u = new URL(get.headers.Location); assert.equal(u.origin + u.pathname, 'https://www.canva.com/api/oauth/authorize');
   assert.equal(u.searchParams.get('client_id'), 'configured-id'); assert.equal(u.searchParams.get('redirect_uri'), 'https://example.test/oauth/mcp/canva/callback'); assert.equal(u.searchParams.get('state'), registered.state); assert.equal(u.searchParams.get('code_challenge_method'), 'S256'); assert.ok(u.searchParams.get('code_challenge')); assert.equal(u.searchParams.get('client_secret'), null);
+});
+
+test('signout retries a compare-and-apply conflict from a fresh observation', async () => {
+  const observations = [{ value: { generation: 3 }, comparison: 'a' }, { value: { generation: 8 }, comparison: 'b' }];
+  const writes = [];
+  const methods = [];
+  const authority = { assertCurrent() {}, async revalidate() {} };
+  const api = {
+    pluginConfig: { clientId: 'id', clientSecret: 'secret' },
+    runtime: { state: { openKeyedStoreV2: options => options.namespace.includes('transactions') ? {} : { observe: async () => observations.shift(), compareAndApply: async (...args) => { writes.push(args); return writes.length === 1 ? { status: 'conflict' } : { status: 'applied' }; } } }, config: { current: () => ({}) } },
+    registerGatewayMethod: (name, handler) => methods.push({ name, handler }), registerMcpServerConnectionResolver() {}, registerHttpRoute() {}, logger: { warn() {} },
+  };
+  registerCanvaPlugin(api, { authorityProvider: () => ({ authority, id: 'person' }) });
+  let response;
+  await methods.find(x => x.name === 'canva.signout').handler({ respond: (ok, value) => { response = { ok, value }; } });
+  assert.deepEqual(response, { ok: true, value: { connected: false } });
+  assert.equal(writes.length, 2);
+  assert.equal(writes[0][1], 'a'); assert.equal(writes[0][2].value.generation, 4);
+  assert.equal(writes[1][1], 'b'); assert.equal(writes[1][2].value.generation, 9);
 });

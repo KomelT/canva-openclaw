@@ -1,0 +1,25 @@
+import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const temp = await mkdtemp(join(tmpdir(), 'canva-plugin-test-'));
+async function validDist(candidate) { try { await access(join(candidate, 'index.js'), constants.R_OK); await access(join(candidate, 'plugin-sdk'), constants.R_OK); return true; } catch { return false; } }
+async function findDist() { const candidates = []; if (process.env.OPENCLAW_TEST_DIST) candidates.push(process.env.OPENCLAW_TEST_DIST); try { candidates.push(join(dirname(createRequire(import.meta.url).resolve('openclaw/package.json')), 'dist')); } catch {} for (const home of [process.env.OPENCLAW_HOME, process.env.OPENCLAW_STATE_DIR]) if (home) candidates.push(join(home, 'current', 'dist')); for (const candidate of candidates) if (await validDist(candidate)) return candidate; return null; }
+const packageRoot = await findDist();
+const loader = join(temp, 'loader.mjs');
+const stubDir = join(temp, 'stubs');
+await writeFile(join(temp, 'core.mjs'), 'export function definePluginEntry(x){return x;} export function buildJsonPluginConfigSchema(x){return x;}');
+await writeFile(join(temp, 'tool.mjs'), 'export const toolPluginMetadataSymbol=Symbol("tool");');
+await writeFile(join(temp, 'authority.mjs'), 'export function getGatewayRequestAuthorityV1(){return null;}');
+await writeFile(join(temp, 'secret.mjs'), 'export async function resolveSecretRefValues(){return new Map();}');
+await writeFile(join(temp, 'control.mjs'), 'export function defineControlUiPlugin(x){return x;}');
+await writeFile(loader, `import { pathToFileURL } from 'node:url';\nconst root = ${JSON.stringify(packageRoot)}; const stub = ${JSON.stringify(temp)};\nexport async function resolve(specifier, context, nextResolve) { if (root && specifier === 'openclaw') return { url: pathToFileURL(root + '/index.js').href, shortCircuit: true }; if (root && specifier.startsWith('openclaw/plugin-sdk/')) return { url: pathToFileURL(root + '/plugin-sdk/' + specifier.slice(19) + '.js').href, shortCircuit: true }; if (!root && specifier === 'openclaw/plugin-sdk/core') return {url:pathToFileURL(stub+'/core.mjs').href,shortCircuit:true}; if (!root && specifier === 'openclaw/plugin-sdk/tool-plugin') return {url:pathToFileURL(stub+'/tool.mjs').href,shortCircuit:true}; if (!root && specifier === 'openclaw/plugin-sdk/gateway-request-authority') return {url:pathToFileURL(stub+'/authority.mjs').href,shortCircuit:true}; if (!root && specifier === 'openclaw/plugin-sdk/secret-ref-runtime') return {url:pathToFileURL(stub+'/secret.mjs').href,shortCircuit:true}; if (!root && specifier === 'openclaw/plugin-sdk/control-ui') return {url:pathToFileURL(stub+'/control.mjs').href,shortCircuit:true}; return nextResolve(specifier, context); }\n`);
+const child = spawn(process.execPath, ['--experimental-loader', loader, '--test', join(root, 'test/plugin.test.js'), join(root, 'test/control-ui.test.js')], { cwd: root, env: { ...process.env, CANVA_ENTRY_INTEGRATION: packageRoot ? '1' : '0' }, stdio: 'inherit' });
+const code = await new Promise((resolve) => { child.once('error', () => resolve(1)); child.once('exit', (value, signal) => resolve(signal ? 1 : value ?? 1)); });
+await rm(temp, { recursive: true, force: true });
+process.exitCode = code;

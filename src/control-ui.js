@@ -59,7 +59,7 @@ function canRead(host) {
   return host.connection.connected && host.connection.canRead;
 }
 
-function mountCanvaPage(container, initialContext) {
+function mountCanvaPage(container, initialContext, timerApi = globalThis) {
   let context = initialContext;
   let host = initialContext.host;
   let disposed = false;
@@ -75,6 +75,9 @@ function mountCanvaPage(container, initialContext) {
   let unsubscribe;
   let subscribedHost;
   let abortSignal;
+  let pollTimer;
+  let pollCount = 0;
+  const maxPolls = 12;
 
   const page = element('section', undefined, 'canva-control-ui');
   container.append(page);
@@ -153,6 +156,13 @@ function mountCanvaPage(container, initialContext) {
     }
   };
 
+  const stopPolling = () => { if (pollTimer !== undefined) timerApi.clearTimeout(pollTimer); pollTimer = undefined; };
+  const schedulePolling = () => {
+    stopPolling();
+    if (!live() || !authorizationUrl || pollCount >= maxPolls) return;
+    pollTimer = timerApi.setTimeout(() => { pollTimer = undefined; pollCount += 1; void requestStatus(true); }, 5000);
+  };
+
   const requestStatus = async (force = false) => {
     if (!live() || !canRead(host)) return;
     const key = connectionKey();
@@ -167,17 +177,24 @@ function mountCanvaPage(container, initialContext) {
       if (!live() || generation !== requestGeneration || connectionKey() !== key) return;
       status = { connected: result?.connected === true };
       statusError = false;
-      if (status.connected) authorizationUrl = undefined;
+      if (status.connected) {
+        authorizationUrl = undefined;
+        stopPolling();
+      }
+      else schedulePolling();
     } catch {
       if (!live() || generation !== requestGeneration || connectionKey() !== key) return;
       status = null;
       statusError = true;
+      stopPolling();
     }
     render();
   };
 
   const signInToCanva = async () => {
     if (!live() || !canRead(host) || busy !== null) return;
+    requestGeneration += 1;
+    stopPolling();
     const generation = ++actionGeneration;
     busy = 'connect';
     statusError = false;
@@ -189,10 +206,13 @@ function mountCanvaPage(container, initialContext) {
       const validated = validateAuthorizationUrl(result?.authorizationUrl);
       if (!validated) {
         authorizationUrl = undefined;
+        stopPolling();
         statusError = true;
         actionNotice = '';
       } else {
         authorizationUrl = validated.href;
+        pollCount = 0;
+        schedulePolling();
         const opened = openValidatedAuthorizationUrl(validated);
         actionNotice = opened
           ? 'Canva sign-in opened in a new tab. Return here when complete.'
@@ -201,6 +221,7 @@ function mountCanvaPage(container, initialContext) {
     } catch {
       if (!live() || generation !== actionGeneration) return;
       authorizationUrl = undefined;
+      stopPolling();
       statusError = true;
       actionNotice = '';
     } finally {
@@ -213,6 +234,8 @@ function mountCanvaPage(container, initialContext) {
 
   const signOutCanva = async () => {
     if (!live() || !canRead(host) || busy !== null) return;
+    requestGeneration += 1;
+    stopPolling();
     const generation = ++actionGeneration;
     busy = 'signout';
     statusError = false;
@@ -224,6 +247,7 @@ function mountCanvaPage(container, initialContext) {
       status = { connected: false };
       statusError = false;
       authorizationUrl = undefined;
+      stopPolling();
     } catch {
       if (!live() || generation !== actionGeneration) return;
       statusError = true;
@@ -240,9 +264,18 @@ function mountCanvaPage(container, initialContext) {
     const key = connectionKey();
     const changed = key !== observedConnection;
     observedConnection = key;
-    if (!context.presented) return;
+    if (!context.presented) {
+      stopPolling();
+      requestGeneration += 1;
+      return;
+    }
     render();
-    if (canRead(host) && (changed || requestedConnection !== key || statusError)) {
+    if (!canRead(host)) {
+      stopPolling();
+      requestGeneration += 1;
+      return;
+    }
+    if (changed || requestedConnection !== key || statusError) {
       void requestStatus(changed);
     }
   };
@@ -256,6 +289,7 @@ function mountCanvaPage(container, initialContext) {
   };
 
   const onAbort = () => {
+    stopPolling();
     requestGeneration += 1;
     actionGeneration += 1;
     unsubscribe?.();
@@ -290,6 +324,7 @@ function mountCanvaPage(container, initialContext) {
       host = nextContext.host;
       attachAbortSignal();
       if (host !== previousHost) {
+        stopPolling();
         requestGeneration += 1;
         actionGeneration += 1;
         status = null;
@@ -306,6 +341,7 @@ function mountCanvaPage(container, initialContext) {
     dispose() {
       if (disposed) return;
       disposed = true;
+      stopPolling();
       requestGeneration += 1;
       actionGeneration += 1;
       unsubscribe?.();

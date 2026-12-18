@@ -97,6 +97,7 @@ function makeHost(options = {}) {
   const calls = [];
   const openCalls = [];
   const statusPromise = options.statusPromise;
+  const statusPromises = options.statusPromises ? [...options.statusPromises] : null;
   const pageRegistrations = [];
   const navigationRegistrations = [];
   const registrationDisposals = [];
@@ -105,6 +106,7 @@ function makeHost(options = {}) {
     request: async (method) => {
       calls.push(method);
       if (method === 'canva.status') {
+        if (statusPromises?.length) return statusPromises.shift().promise;
         if (statusPromise) return statusPromise.promise;
         return { connected: connectedToCanva };
       }
@@ -157,13 +159,24 @@ function contextFor(host, signal = new AbortController().signal, presented = tru
   return { host, signal, presented, props: {}, mountDefault: () => () => {} };
 }
 
+function fakeTimers() {
+  const timers = new Map();
+  let nextId = 0;
+  return {
+    setTimeout(callback) { const id = ++nextId; timers.set(id, callback); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    fire() { const pending = [...timers.values()]; timers.clear(); for (const callback of pending) callback(); },
+    get size() { return timers.size; },
+  };
+}
+
 test('package declares native Control UI source and keeps custom OAuth callback', async () => {
   const pkg = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const manifest = JSON.parse(await fs.readFile(new URL('../openclaw.plugin.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '0.1.4');
+  assert.equal(pkg.version, '0.2.0');
   assert.equal(pkg.openclaw.controlUi, './src/control-ui-entry.js');
   assert.ok(pkg.files.includes('dist'));
-  assert.equal(manifest.version, '0.1.4');
+  assert.equal(manifest.version, '0.2.0');
   assert.deepEqual(manifest.uiCapabilities, ['page', 'navigation']);
   assert.equal(manifest.mcpServers.canva.auth, undefined);
   assert.notEqual('/oauth/mcp/canva/callback', '/oauth/mcp/callback');
@@ -238,6 +251,86 @@ test('Sign out calls canva.signout and returns to exact Sign in state', async ()
   await flush();
   assert.equal(fixture.calls.filter((method) => method === 'canva.signout').length, 1);
   assert.ok(nodeWithText(root, 'Sign in'));
+  view.dispose();
+});
+
+test('outstanding status resolving after sign-out starts cannot revive polling', async () => {
+  const pending = deferred();
+  const fixture = makeHost({ connectedToCanva: true, statusPromises: [{ promise: Promise.resolve({ connected: true }) }, pending] });
+  const timers = fakeTimers();
+  const root = new FakeNode('main');
+  const view = mountCanvaPage(root, contextFor(fixture.host), timers);
+  await flush();
+  const signOut = nodeWithText(root, 'Sign out');
+  fixture.host.connection.canRead = false;
+  fixture.emit();
+  fixture.host.connection.canRead = true;
+  fixture.emit();
+  await flush();
+  signOut.click();
+  pending.resolve({ connected: false });
+  await flush();
+  assert.equal(timers.size, 0);
+  view.dispose();
+});
+
+test('outstanding status resolving after replaced connect cannot reschedule old polling', async () => {
+  const pending = deferred();
+  const first = makeHost({ connectedToCanva: false, statusPromises: [{ promise: Promise.resolve({ connected: false }) }, pending] });
+  const second = makeHost({ connectedToCanva: false });
+  const timers = fakeTimers();
+  const root = new FakeNode('main');
+  const view = mountCanvaPage(root, contextFor(first.host), timers);
+  await flush();
+  nodeWithText(root, 'Sign in').click();
+  await flush();
+  timers.fire();
+  await flush();
+  view.update(contextFor(second.host));
+  pending.resolve({ connected: false });
+  await flush();
+  assert.equal(timers.size, 0);
+  view.dispose();
+});
+
+test('hidden page stops polling and ignores an in-flight status result', async () => {
+  const pending = deferred();
+  const fixture = makeHost({ statusPromises: [{ promise: Promise.resolve({ connected: false }) }, pending] });
+  const timers = fakeTimers();
+  const root = new FakeNode('main');
+  const view = mountCanvaPage(root, contextFor(fixture.host), timers);
+  await flush();
+  nodeWithText(root, 'Sign in').click();
+  await flush();
+  assert.equal(timers.size, 1);
+  timers.fire();
+  await flush();
+  view.update(contextFor(fixture.host, new AbortController().signal, false));
+  assert.equal(timers.size, 0);
+  pending.resolve({ connected: false });
+  await flush();
+  assert.equal(timers.size, 0);
+  view.dispose();
+});
+
+test('lost read access stops polling and ignores an in-flight status result', async () => {
+  const pending = deferred();
+  const fixture = makeHost({ statusPromises: [{ promise: Promise.resolve({ connected: false }) }, pending] });
+  const timers = fakeTimers();
+  const root = new FakeNode('main');
+  const view = mountCanvaPage(root, contextFor(fixture.host), timers);
+  await flush();
+  nodeWithText(root, 'Sign in').click();
+  await flush();
+  assert.equal(timers.size, 1);
+  timers.fire();
+  await flush();
+  fixture.host.connection.canRead = false;
+  fixture.emit();
+  assert.equal(timers.size, 0);
+  pending.resolve({ connected: false });
+  await flush();
+  assert.equal(timers.size, 0);
   view.dispose();
 });
 

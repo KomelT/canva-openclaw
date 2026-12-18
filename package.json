@@ -1,6 +1,6 @@
 {
   "name": "@podjetniclaw/openclaw-canva",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "type": "module",
   "description": "Canva OAuth and MCP integration for OpenClaw",
   "files": [
@@ -8,14 +8,18 @@
     "src",
     "assets",
     "dist",
+    "skills",
     "openclaw.plugin.json",
     "README.md",
-    "PROVENANCE.md"
+    "PROVENANCE.md",
+    "build.mjs",
+    "test"
   ],
   "scripts": {
-    "test": "node --test",
-    "build": "node --check index.js && node --check src/oauth.js && node --check src/mcp.js && node --check src/control-ui.js",
-    "pack:dry": "npm pack --dry-run"
+    "test": "node test/run-tests.mjs",
+    "build": "node --check index.js && node --check src/oauth.js && node --check src/mcp.js && node --check src/control-ui.js && node build.mjs",
+    "pack:dry": "npm pack --dry-run",
+    "check": "node --check index.js && node --check src/oauth.js && node --check src/mcp.js && node --check src/control-ui.js && node --check build.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"
