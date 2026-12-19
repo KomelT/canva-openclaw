@@ -1,0 +1,28 @@
+name: Validate
+on:
+  push:
+  pull_request:
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.23.0'
+      - name: Install dependencies and peer
+        run: npm install --no-audit --no-fund
+      - name: Tests (real OpenClaw peer required)
+        env:
+          OPENCLAW_REQUIRE_PEER: '1'
+        run: npm test
+      - name: Syntax, build, and generated diff
+        run: |
+          set -euo pipefail
+          find . -path ./node_modules -prune -o -path ./.git -prune -o -name '*.js' -type f -print0 | xargs -0 -n1 node --check
+          npm run build
+          git diff --exit-code -- dist openclaw.plugin.json || { echo 'Build produced stale generated files'; exit 1; }
+      - name: Package inventory and parity
+        run: node scripts/check-package.mjs
+      - name: ClawHub validation
+        run: npx --yes clawhub@0.28.0 package validate .

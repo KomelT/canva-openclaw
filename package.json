@@ -6,14 +6,12 @@
   "files": [
     "index.js",
     "src",
-    "assets",
+    "assets/icon.png",
     "dist",
     "skills",
     "openclaw.plugin.json",
     "README.md",
-    "PROVENANCE.md",
-    "build.mjs",
-    "test"
+    "PROVENANCE.md"
   ],
   "scripts": {
     "test": "node test/run-tests.mjs",
@@ -37,5 +35,22 @@
     }
   },
   "main": "./index.js",
-  "exports": "./index.js"
+  "exports": "./index.js",
+  "repository": {
+    "type": "git",
+    "url": "https://git.komelt.dev/OpenClaw-Skills/canva.git"
+  },
+  "homepage": "https://git.komelt.dev/OpenClaw-Skills/canva",
+  "bugs": {
+    "url": "https://git.komelt.dev/OpenClaw-Skills/canva/issues"
+  },
+  "keywords": [
+    "openclaw",
+    "canva",
+    "mcp",
+    "oauth"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  }
 }

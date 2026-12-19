@@ -110,7 +110,7 @@
       "paths": [
         {
           "path": "clientId",
-          "expected": "string",
+          "expected": "stringOrSecretRef",
           "ownerKind": "capability"
         },
         {

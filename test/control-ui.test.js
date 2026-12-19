@@ -102,7 +102,7 @@ function makeHost(options = {}) {
   const navigationRegistrations = [];
   const registrationDisposals = [];
   const host = {
-    connection: { connected: options.gatewayConnected !== false, canRead: options.canRead !== false, canWrite: false },
+    connection: { connected: options.gatewayConnected !== false, canRead: options.canRead !== false, canWrite: options.canWrite !== false },
     request: async (method) => {
       calls.push(method);
       if (method === 'canva.status') {
@@ -203,17 +203,17 @@ test('status request renders exact Sign in and connected Sign out states', async
   assert.ok(first.calls.includes('canva.status'));
   view.dispose();
 
-  const second = makeHost({ connectedToCanva: true });
+  const second = makeHost({ connectedToCanva: true, canWrite: true });
   const connectedRoot = new FakeNode('main');
   const connectedView = mountCanvaPage(connectedRoot, contextFor(second.host));
   await flush();
-  assert.ok(nodeWithText(connectedRoot, 'Sign out'));
+  assert.ok(nodeWithText(connectedRoot, 'Disconnect locally'));
   assert.match(connectedRoot.textContent, /Connected to Canva/);
   connectedView.dispose();
 });
 
 test('Sign in calls canva.connect and safely opens validated Canva URL', async () => {
-  const fixture = makeHost({ popupBlocked: true, authorizationUrl: 'https://www.canva.com/api/oauth/authorize?client_id=id&state=state' });
+  const fixture = makeHost({ canWrite: true, popupBlocked: true, authorizationUrl: 'https://www.canva.com/api/oauth/authorize?client_id=id&state=state' });
   const root = new FakeNode('main');
   const view = mountCanvaPage(root, contextFor(fixture.host));
   await flush();
@@ -224,6 +224,15 @@ test('Sign in calls canva.connect and safely opens validated Canva URL', async (
   assert.equal(fixture.openCalls[0].target, '_blank');
   assert.ok(allNodes(root).some((node) => node.tagName === 'A' && node.href === 'https://www.canva.com/api/oauth/authorize?client_id=id&state=state'));
   view.dispose();
+});
+
+
+test('read-only UI cannot connect or sign out; writer capability enables both', async () => {
+  const ro = makeHost({ connectedToCanva: false, canWrite: false }); const root = new FakeNode('main'); const view = mountCanvaPage(root, contextFor(ro.host)); await flush();
+  assert.equal(nodeWithText(root, 'Sign in'), undefined); assert.equal(ro.calls.includes('canva.connect'), false); view.dispose();
+  const roConnected = makeHost({ connectedToCanva: true, canWrite: false }); const root2 = new FakeNode('main'); const v2 = mountCanvaPage(root2, contextFor(roConnected.host)); await flush();
+  assert.equal(nodeWithText(root2, 'Disconnect locally'), undefined); assert.equal(roConnected.calls.includes('canva.signout'), false); v2.dispose();
+  const writer = makeHost({ canWrite: true }); const root3 = new FakeNode('main'); const v3 = mountCanvaPage(root3, contextFor(writer.host)); await flush(); nodeWithText(root3, 'Sign in').click(); await flush(); assert.ok(writer.calls.includes('canva.connect')); v3.dispose();
 });
 
 test('OAuth return can be refreshed explicitly without relying on a host event', async () => {
@@ -238,16 +247,16 @@ test('OAuth return can be refreshed explicitly without relying on a host event',
   nodeWithText(root, 'Refresh connection status').click();
   await flush();
   assert.equal(fixture.calls.filter((method) => method === 'canva.status').length, 2);
-  assert.ok(nodeWithText(root, 'Sign out'));
+  assert.ok(nodeWithText(root, 'Disconnect locally'));
   view.dispose();
 });
 
 test('Sign out calls canva.signout and returns to exact Sign in state', async () => {
-  const fixture = makeHost({ connectedToCanva: true });
+  const fixture = makeHost({ connectedToCanva: true, canWrite: true });
   const root = new FakeNode('main');
   const view = mountCanvaPage(root, contextFor(fixture.host));
   await flush();
-  nodeWithText(root, 'Sign out').click();
+  nodeWithText(root, 'Disconnect locally').click();
   await flush();
   assert.equal(fixture.calls.filter((method) => method === 'canva.signout').length, 1);
   assert.ok(nodeWithText(root, 'Sign in'));
@@ -261,7 +270,7 @@ test('outstanding status resolving after sign-out starts cannot revive polling',
   const root = new FakeNode('main');
   const view = mountCanvaPage(root, contextFor(fixture.host), timers);
   await flush();
-  const signOut = nodeWithText(root, 'Sign out');
+  const signOut = nodeWithText(root, 'Disconnect locally');
   fixture.host.connection.canRead = false;
   fixture.emit();
   fixture.host.connection.canRead = true;

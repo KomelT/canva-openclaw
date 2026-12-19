@@ -11,6 +11,7 @@ const temp = await mkdtemp(join(tmpdir(), 'canva-plugin-test-'));
 async function validDist(candidate) { try { await access(join(candidate, 'index.js'), constants.R_OK); await access(join(candidate, 'plugin-sdk'), constants.R_OK); return true; } catch { return false; } }
 async function findDist() { const candidates = []; if (process.env.OPENCLAW_TEST_DIST) candidates.push(process.env.OPENCLAW_TEST_DIST); try { candidates.push(join(dirname(createRequire(import.meta.url).resolve('openclaw/package.json')), 'dist')); } catch {} for (const home of [process.env.OPENCLAW_HOME, process.env.OPENCLAW_STATE_DIR]) if (home) candidates.push(join(home, 'current', 'dist')); for (const candidate of candidates) if (await validDist(candidate)) return candidate; return null; }
 const packageRoot = await findDist();
+if (process.env.OPENCLAW_REQUIRE_PEER === '1' && !packageRoot) { console.error('OPENCLAW_REQUIRE_PEER=1 but no valid OpenClaw dist was found'); process.exit(1); }
 const loader = join(temp, 'loader.mjs');
 const stubDir = join(temp, 'stubs');
 await writeFile(join(temp, 'core.mjs'), 'export function definePluginEntry(x){return x;} export function buildJsonPluginConfigSchema(x){return x;}');

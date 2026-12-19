@@ -58,6 +58,7 @@ export function openValidatedAuthorizationUrl(url, browserWindow = globalThis.wi
 function canRead(host) {
   return host.connection.connected && host.connection.canRead;
 }
+function canWrite(host) { return host.connection.connected && host.connection.canWrite === true; }
 
 function mountCanvaPage(container, initialContext, timerApi = globalThis) {
   let context = initialContext;
@@ -83,7 +84,7 @@ function mountCanvaPage(container, initialContext, timerApi = globalThis) {
   container.append(page);
 
   const live = () => !disposed && !context.signal.aborted && context.presented;
-  const connectionKey = () => String(host.connection.connected) + ':' + String(host.connection.canRead);
+  const connectionKey = () => String(host.connection.connected) + ':' + String(host.connection.canRead) + ':' + String(host.connection.canWrite);
 
   const render = () => {
     if (disposed || context.signal.aborted || !context.presented) return;
@@ -120,25 +121,29 @@ function mountCanvaPage(container, initialContext, timerApi = globalThis) {
     }
 
     if (status?.connected) {
-      const connected = element('p', 'Connected to Canva.', 'canva-control-ui__status');
+      const connected = element('p', 'Connected to Canva. Disconnect locally removes this OpenClaw profile’s stored token; it does not revoke the token with Canva.', 'canva-control-ui__status');
       connected.setAttribute('role', 'status');
       page.append(connected);
-      const signOut = element('button', busy === 'signout' ? 'Signing out…' : 'Sign out', 'btn');
+      if (canWrite(host)) {
+      const signOut = element('button', busy === 'signout' ? 'Disconnecting locally…' : 'Disconnect locally', 'btn');
       signOut.type = 'button';
       signOut.disabled = busy !== null;
       signOut.addEventListener('click', () => void signOutCanva());
       page.append(signOut);
+      }
       return;
     }
 
     const disconnected = element('p', 'Not connected to Canva.', 'canva-control-ui__status');
     disconnected.setAttribute('role', 'status');
     page.append(disconnected);
-    const signIn = element('button', busy === 'connect' ? 'Signing in…' : 'Sign in', 'btn primary');
-    signIn.type = 'button';
-    signIn.disabled = busy !== null;
-    signIn.addEventListener('click', () => void signInToCanva());
-    page.append(signIn);
+    if (canWrite(host)) {
+      const signIn = element('button', busy === 'connect' ? 'Signing in…' : 'Sign in', 'btn primary');
+      signIn.type = 'button';
+      signIn.disabled = busy !== null;
+      signIn.addEventListener('click', () => void signInToCanva());
+      page.append(signIn);
+    } else page.append(element('p', 'Canva connection changes require write access.', 'canva-control-ui__muted'));
 
     if (authorizationUrl) {
       const refresh = element('button', 'Refresh connection status', 'btn');
@@ -192,7 +197,7 @@ function mountCanvaPage(container, initialContext, timerApi = globalThis) {
   };
 
   const signInToCanva = async () => {
-    if (!live() || !canRead(host) || busy !== null) return;
+    if (!live() || !canWrite(host) || busy !== null) return;
     requestGeneration += 1;
     stopPolling();
     const generation = ++actionGeneration;
@@ -233,7 +238,7 @@ function mountCanvaPage(container, initialContext, timerApi = globalThis) {
   };
 
   const signOutCanva = async () => {
-    if (!live() || !canRead(host) || busy !== null) return;
+    if (!live() || !canWrite(host) || busy !== null) return;
     requestGeneration += 1;
     stopPolling();
     const generation = ++actionGeneration;
