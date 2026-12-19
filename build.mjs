@@ -1,30 +1,11 @@
-import { build } from 'esbuild';
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, rm, rename, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-const root = new URL('./', import.meta.url).pathname;
-const cssSource = await readFile(new URL('./src/control-ui.css', import.meta.url));
-const buildOptions = JSON.stringify({ bundle: true, format: 'esm', minify: true, sourcemap: false, external: ['openclaw/*'] });
-const staging = join(tmpdir(), 'openclaw-canva-build-' + process.pid);
-const stagedBundle = join(staging, 'index.js');
-await rm(staging, { recursive: true, force: true });
-await mkdir(staging, { recursive: true });
-try {
-  await build({ entryPoints: [new URL('./src/control-ui-entry.js', import.meta.url).pathname], bundle: true, format: 'esm', minify: true, outfile: stagedBundle, sourcemap: false, absWorkingDir: root, external: ['openclaw/*'] });
-  const bundled = await readFile(stagedBundle);
-  const hash = createHash('sha256').update(bundled).update(cssSource).update(buildOptions).digest('hex').slice(0, 40);
-  const stagedDist = join(staging, 'dist');
-  const outDir = join(stagedDist, 'control-ui', hash);
-  await mkdir(outDir, { recursive: true });
-  await writeFile(join(outDir, 'index.js'), bundled);
-  await writeFile(join(outDir, 'index.css'), cssSource);
-  const manifestUrl = new URL('./openclaw.plugin.json', import.meta.url);
-  const manifest = JSON.parse(await readFile(manifestUrl, 'utf8'));
-  manifest.controlUi = { entry: 'dist/control-ui/' + hash + '/index.js', styles: ['dist/control-ui/' + hash + '/index.css'] };
-  const manifestTemp = join(staging, 'openclaw.plugin.json');
-  await writeFile(manifestTemp, JSON.stringify(manifest, null, 2) + '\n');
-  await rm(new URL('./dist/', import.meta.url), { recursive: true, force: true });
-  await rename(stagedDist, new URL('./dist/', import.meta.url).pathname);
-  await rename(manifestTemp, new URL('./openclaw.plugin.json', import.meta.url).pathname);
-} finally { await rm(staging, { recursive: true, force: true }); }
+import{spawn}from'node:child_process';import{randomUUID}from'node:crypto';import{constants}from'node:os';import{fileURLToPath}from'node:url';import{dirname,join}from'node:path';
+const root=dirname(fileURLToPath(import.meta.url)),lock=join(root,'.control-ui-build.lock'),args=process.argv.slice(2),marker=process.env.CANVA_BUILD_INNER_TOKEN;
+if(args[0]==='--canva-build-inner'&&args.length===2&&marker===args[1]&&/^[a-f0-9-]{36}$/.test(marker)){if(process.env.CANVA_BUILD_TEST_HOOKS==='1'&&process.env.CANVA_BUILD_TEST_FAIL==='1'){console.error('injected inner build failure');process.exitCode=42}else{const{runBuild}=await import('./scripts/build-inner.mjs');await runBuild()}}
+else if(args.length){console.error('Invalid build invocation');process.exitCode=2}
+else{
+ const token=randomUUID(),env={...process.env,CANVA_BUILD_INNER_TOKEN:token},flock=process.env.CANVA_FLOCK_PATH||'/usr/bin/flock';let spawnFailed=false,childExited=false,forwardedSignal=null;
+ const child=spawn(flock,['--nonblock','--no-fork','--conflict-exit-code','75',lock,process.execPath,fileURLToPath(import.meta.url),'--canva-build-inner',token],{cwd:root,env,stdio:'inherit'});
+ for(const signal of ['SIGINT','SIGTERM','SIGHUP'])process.on(signal,()=>{if(forwardedSignal||childExited)return;forwardedSignal=signal;try{child.kill(signal)}catch{}});
+ child.once('error',error=>{spawnFailed=true;console.error(error.code==='ENOENT'?`Cannot build safely: ${flock} is unavailable.`:`Cannot start flock safely: ${error.message}`);process.exitCode=2});
+ child.once('exit',(code,signal)=>{childExited=true;if(spawnFailed)return;if(forwardedSignal){process.exitCode=128+(constants.signals[forwardedSignal]||1)}else if(signal){process.exitCode=128+(constants.signals[signal]||1)}else if(code===75){console.error(`Build is already active (kernel lock: ${lock}); wait for it to finish, then retry.`);process.exitCode=75}else if(code!==null)process.exitCode=code});
+}

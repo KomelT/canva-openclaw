@@ -1,0 +1,4 @@
+import assert from'node:assert/strict';import{readFile}from'node:fs/promises';
+export function parseSummary(text){const lines=text.split(/\r?\n/),start=lines.findIndex(x=>/^Plugin Inspector: PASS\s*$/.test(x));if(start<0)throw Error('ClawHub PASS summary missing');const counts={};for(const[i,key]of['Breakages','Warnings','Findings'].entries()){const m=new RegExp(`^${key}:\\s*(\\d+|none)\\s*$`).exec(lines[start+1+i]??'');if(!m)throw Error(`ClawHub ${key} summary count missing or malformed`);counts[key]=m[1]==='none'?0:Number(m[1])}return counts}
+export function validateSummary(text){const c=parseSummary(text);for(const[k,v]of Object.entries(c))assert.equal(v,0,`ClawHub ${k} must be zero`);return c}
+if(process.argv[1]?.endsWith('check-clawhub-summary.mjs')){validateSummary(await readFile(process.argv[2],'utf8'));console.log('ClawHub summary: zero breakages, warnings, and findings')}

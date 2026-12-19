@@ -9,7 +9,6 @@
   "categories": [
     "productivity"
   ],
-  "icon": "assets/icon.png",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -135,9 +134,9 @@
     "navigation"
   ],
   "controlUi": {
-    "entry": "dist/control-ui/68a5505fd00b8ec184daffabeb6862a5349208f6/index.js",
+    "entry": "dist/control-ui/54301e6f4bb63f3ed14b39ff2aba1b738570daff/index.js",
     "styles": [
-      "dist/control-ui/68a5505fd00b8ec184daffabeb6862a5349208f6/index.css"
+      "dist/control-ui/54301e6f4bb63f3ed14b39ff2aba1b738570daff/index.css"
     ]
   },
   "contracts": {

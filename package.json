@@ -17,7 +17,7 @@
     "test": "node test/run-tests.mjs",
     "build": "node --check index.js && node --check src/oauth.js && node --check src/mcp.js && node --check src/control-ui.js && node build.mjs",
     "pack:dry": "npm pack --dry-run",
-    "check": "node --check index.js && node --check src/oauth.js && node --check src/mcp.js && node --check src/control-ui.js && node --check build.mjs"
+    "check": "node --check index.js && node --check src/oauth.js && node --check src/mcp.js && node --check src/control-ui.js && node --check build.mjs && node --check scripts/build-inner.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"
