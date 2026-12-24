@@ -170,16 +170,34 @@ function fakeTimers() {
   };
 }
 
-test('package declares native Control UI source and keeps custom OAuth callback', async () => {
+test('package declares prebuilt native Control UI and keeps custom OAuth callback', async () => {
   const pkg = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const manifest = JSON.parse(await fs.readFile(new URL('../openclaw.plugin.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '0.2.0');
-  assert.equal(pkg.openclaw.controlUi, './src/control-ui-entry.js');
+  assert.match(pkg.version, /^0\.2\.\d+$/);
+  assert.equal(pkg.openclaw.controlUi, undefined, 'manifest declares shipped prebuilt UI; the host must not regenerate it');
+  assert.match(manifest.controlUi.entry, /^dist\/control-ui\/[a-f0-9]{40}\/index\.js$/);
   assert.ok(pkg.files.includes('dist'));
-  assert.equal(manifest.version, '0.2.0');
+  assert.equal(manifest.version, pkg.version);
   assert.deepEqual(manifest.uiCapabilities, ['page', 'navigation']);
   assert.equal(manifest.mcpServers.canva.auth, undefined);
   assert.notEqual('/oauth/mcp/canva/callback', '/oauth/mcp/callback');
+});
+
+test('published native UI bundle is browser-loadable without an OpenClaw import map', async () => {
+  const manifest = JSON.parse(await fs.readFile(new URL('../openclaw.plugin.json', import.meta.url), 'utf8'));
+  const entry = await fs.readFile(new URL(`../${manifest.controlUi.entry}`, import.meta.url), 'utf8');
+  // The host imports this entry directly as an ES module in the browser. Bare
+  // openclaw/* imports resolve in Node/plugin code, but not in that browser
+  // document (there is intentionally no import map for third-party UI bundles).
+  assert.doesNotMatch(entry, /(?:from|import\s*\()\s*["']openclaw\//);
+  assert.match(entry, /defineControlUiPlugin|registerPage/);
+  // Load the shipped module itself, not the Node source with its SDK loader.
+  const { default: bundledPlugin } = await import(`data:text/javascript;base64,${Buffer.from(entry).toString('base64')}`);
+  const { host, pageRegistrations, navigationRegistrations } = makeHost();
+  const dispose = bundledPlugin.activate(host);
+  assert.equal(pageRegistrations[0].id, 'canva');
+  assert.equal(navigationRegistrations[0].id, 'canva');
+  dispose();
 });
 
 test('native page registers discoverable Canva page and navigation with complete disposal', async () => {

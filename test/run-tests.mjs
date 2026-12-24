@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, access, readdir } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -24,7 +24,10 @@ await writeFile(join(temp, 'secret.mjs'), 'export async function resolveSecretRe
 await writeFile(join(temp, 'control.mjs'), 'export function defineControlUiPlugin(x){return x;}');
 await writeFile(loader, `import { pathToFileURL } from 'node:url';\nconst root = ${JSON.stringify(packageRoot)}; const stub = ${JSON.stringify(temp)};\nexport async function resolve(specifier, context, nextResolve) { if (root && specifier === 'openclaw') return { url: pathToFileURL(root + '/index.js').href, shortCircuit: true }; if (root && specifier.startsWith('openclaw/plugin-sdk/')) return { url: pathToFileURL(root + '/plugin-sdk/' + specifier.slice(19) + '.js').href, shortCircuit: true }; if (!root && specifier === 'openclaw/plugin-sdk/core') return {url:pathToFileURL(stub+'/core.mjs').href,shortCircuit:true}; if (!root && specifier === 'openclaw/plugin-sdk/tool-plugin') return {url:pathToFileURL(stub+'/tool.mjs').href,shortCircuit:true}; if (!root && specifier === 'openclaw/plugin-sdk/gateway-request-authority') return {url:pathToFileURL(stub+'/authority.mjs').href,shortCircuit:true}; if (!root && specifier === 'openclaw/plugin-sdk/secret-ref-runtime') return {url:pathToFileURL(stub+'/secret.mjs').href,shortCircuit:true}; if (!root && specifier === 'openclaw/plugin-sdk/control-ui') return {url:pathToFileURL(stub+'/control.mjs').href,shortCircuit:true}; return nextResolve(specifier, context); }\n`);
 const peerEntryMarker=join(temp,'peer-entry.passed'), realStoreMarker=join(temp,'real-store.passed');
-const child = spawn(process.execPath, ['--experimental-loader', loader, '--test', join(root, 'test/plugin.test.js'), join(root, 'test/control-ui.test.js'), join(root, 'test/clawhub-summary.test.js'), join(root, 'test/real-keyed-store.test.js'), join(root, 'test/generated-tracking.test.js'), join(root, 'test/required-peer-markers.test.js')], { cwd: root, env: { ...process.env, OPENCLAW_TEST_DIST: packageRoot ?? '', CANVA_PEER_ENTRY_MARKER:peerEntryMarker, CANVA_REAL_STORE_MARKER:realStoreMarker, CANVA_ENTRY_INTEGRATION: packageRoot ? '1' : '0' }, stdio: 'inherit' });
+const testFiles = (await readdir(join(root, 'test')))
+  .filter(name => /\.test\.(?:js|mjs)$/.test(name)).sort().map(name => join(root, 'test', name));
+if (!testFiles.length) throw Error('No Canva tests found');
+const child = spawn(process.execPath, ['--experimental-loader', loader, '--test', ...testFiles], { cwd: root, env: { ...process.env, OPENCLAW_TEST_DIST: packageRoot ?? '', CANVA_PEER_ENTRY_MARKER:peerEntryMarker, CANVA_REAL_STORE_MARKER:realStoreMarker, CANVA_ENTRY_INTEGRATION: packageRoot ? '1' : '0' }, stdio: 'inherit' });
 let code = await new Promise((resolve) => { child.once('error', () => resolve(1)); child.once('exit', (value, signal) => resolve(signal ? 1 : value ?? 1)); });
 if(code===0&&process.env.OPENCLAW_REQUIRE_PEER==='1')code=await verifyPeerMarkers([['entry',peerEntryMarker],['real-store',realStoreMarker]])
 await rm(temp, { recursive: true, force: true });

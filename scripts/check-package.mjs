@@ -10,11 +10,11 @@ assert.equal(new Set(generated).size,generated.length,'duplicate UI files');
 const distFiles=[]; async function walk(d){for(const x of await readdir(d,{withFileTypes:true})){const p=`${d}/${x.name}`;if(x.isDirectory())await walk(p);else distFiles.push(p)}} await walk('dist');
 assert.deepEqual(distFiles.sort(),generated.slice().sort(),'dist inventory contains missing or stale generated files');
 const js=await readFile(ui.entry), css=await readFile(ui.styles[0]);
-const opts=JSON.stringify({bundle:true,format:'esm',minify:true,sourcemap:false,external:['openclaw/*']});
+const opts=JSON.stringify({bundle:true,format:'esm',minify:true,sourcemap:false});
 const hash=createHash('sha256').update(js).update(css).update(opts).digest('hex').slice(0,40);
 assert.ok(ui.entry.includes(hash), 'generated asset hash does not match bundle/CSS/build options');
 const source=await readFile('src/control-ui-entry.js','utf8'); for(const m of source.matchAll(/from\s+['"]([^'"]+)['"]/g)){const spec=m[1];if(spec.startsWith('.')&&!spec.endsWith('.css'))assert.ok(spec,'source import');}
-const bundle=js.toString(); assert.match(bundle,/canWrite/);assert.match(bundle,/Disconnect locally/);assert.doesNotMatch(bundle,/Sign out/);
+const bundle=js.toString(); assert.match(bundle,/canWrite/);assert.match(bundle,/Disconnect locally/);assert.doesNotMatch(bundle,/Sign out/);assert.doesNotMatch(bundle,/(?:from|import\s*\()["']openclaw\//,'browser bundle must not require a bare OpenClaw import');
 const files=JSON.parse(execFileSync('npm',['pack','--dry-run','--json'],{encoding:'utf8'}))[0].files.map(x=>x.path);
 for(const bad of ['test/','build.mjs','scripts/','assets/composer-icon.png'])assert.equal(files.some(f=>f===bad||f.startsWith(bad)),false,`unexpected package file ${bad}`);
 for(const required of ['index.js','openclaw.plugin.json','README.md','PROVENANCE.md','assets/icon.png',...generated])assert.ok(files.includes(required),`missing ${required}`);

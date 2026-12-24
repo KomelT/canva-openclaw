@@ -5,6 +5,12 @@ on:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        peer: ['2026.12.14', '2026.12.20']
+    env:
+      OPENCLAW_CI_PEER: ${{ matrix.peer }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -13,12 +19,12 @@ jobs:
       - name: Install pinned peer and build tooling outside the checkout
         run: |
           set -euo pipefail
-          npm install --prefix "$RUNNER_TEMP/canva-tooling" --no-save --no-audit --no-fund openclaw@2026.12.14 esbuild@0.28.2
+          npm install --prefix "$RUNNER_TEMP/canva-tooling" --no-save --no-audit --no-fund "openclaw@$OPENCLAW_CI_PEER" esbuild@0.28.2
           mkdir -p node_modules
           ln -sfn "$RUNNER_TEMP/canva-tooling/node_modules/esbuild" node_modules/esbuild
           test -f "$RUNNER_TEMP/canva-tooling/node_modules/openclaw/dist/index.js"
           echo "OPENCLAW_TEST_DIST=$RUNNER_TEMP/canva-tooling/node_modules/openclaw/dist" >> "$GITHUB_ENV"
-          echo 'OPENCLAW_EXPECTED_PEER_VERSION=2026.12.14' >> "$GITHUB_ENV"
+          echo "OPENCLAW_EXPECTED_PEER_VERSION=$OPENCLAW_CI_PEER" >> "$GITHUB_ENV"
           echo 'OPENCLAW_REQUIRE_PEER=1' >> "$GITHUB_ENV"
       - name: Real-peer tests including store contract
         run: npm test

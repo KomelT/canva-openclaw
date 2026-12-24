@@ -2,7 +2,7 @@
   "id": "canva",
   "name": "Canva",
   "description": "Connect OpenClaw to Canva through Canva MCP.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "skills": [
     "skills/canva"
   ],
@@ -134,12 +134,14 @@
     "navigation"
   ],
   "controlUi": {
-    "entry": "dist/control-ui/8dc1311fe46a92790f1993f2b434a8f85fe08e14/index.js",
+    "entry": "dist/control-ui/cee2fd2c6bc6e9ee7c6cf1b43741dbca323f57e2/index.js",
     "styles": [
-      "dist/control-ui/8dc1311fe46a92790f1993f2b434a8f85fe08e14/index.css"
+      "dist/control-ui/cee2fd2c6bc6e9ee7c6cf1b43741dbca323f57e2/index.css"
     ]
   },
   "contracts": {
-    "tools": []
+    "tools": [
+      "canva_connect_link"
+    ]
   }
 }
