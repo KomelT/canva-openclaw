@@ -1,0 +1,143 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+
+concurrency:
+  group: release-${{ gitea.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Mirror branches and immutable tags
+        env:
+          GH_MIRROR_TOKEN: ${{ secrets.GH_MIRROR_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GH_MIRROR_TOKEN"
+          git fetch --prune origin '+refs/heads/*:refs/mirror/heads/*' '+refs/tags/*:refs/tags/*'
+          auth=$(printf 'x-access-token:%s' "$GH_MIRROR_TOKEN" | base64 -w0)
+          git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic $auth"
+          cleanup_auth() { git config --local --unset-all http.https://github.com/.extraheader >/dev/null 2>&1 || true; }
+          trap cleanup_auth EXIT
+          git push --force --prune https://github.com/KomelT/canva-openclaw.git '+refs/mirror/heads/*:refs/heads/*'
+          git push https://github.com/KomelT/canva-openclaw.git 'refs/tags/*:refs/tags/*'
+
+  release:
+    needs: mirror
+    if: gitea.event_name == 'push' && startsWith(gitea.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify the release tag is on main
+        id: version
+        env:
+          TAG: ${{ gitea.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          commit=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
+          test "$commit" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main
+          printf 'version=%s\ncommit=%s\n' "${TAG#v}" "$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.23.0'
+      - name: Install pinned peer and build tooling outside the checkout
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/canva-tooling" --no-save --no-audit --no-fund openclaw@2026.12.14 esbuild@0.28.2
+          mkdir -p node_modules
+          ln -sfn "$RUNNER_TEMP/canva-tooling/node_modules/esbuild" node_modules/esbuild
+          test -f "$RUNNER_TEMP/canva-tooling/node_modules/openclaw/dist/index.js"
+          echo "OPENCLAW_TEST_DIST=$RUNNER_TEMP/canva-tooling/node_modules/openclaw/dist" >> "$GITHUB_ENV"
+          echo 'OPENCLAW_EXPECTED_PEER_VERSION=2026.12.14' >> "$GITHUB_ENV"
+          echo 'OPENCLAW_REQUIRE_PEER=1' >> "$GITHUB_ENV"
+      - name: Validate and publish package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PACKAGE_NAME: '@komelt/canva'
+          CLAWHUB_TOKEN: ${{ secrets.CLAWHUB_TOKEN }}
+          SOURCE_REPO: KomelT/canva-openclaw
+          SOURCE_COMMIT: ${{ steps.version.outputs.commit }}
+          SOURCE_REF: ${{ gitea.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLAWHUB_TOKEN"
+          node -e 'const p=require("./package.json"),m=require("./openclaw.plugin.json"),v=process.env.VERSION,n=process.env.PACKAGE_NAME;if(p.name!==n||m.id!=="canva"||p.version!==v||m.version!==v)throw Error("package name/plugin id/version mismatch")'
+          npm run build
+          node scripts/check-generated-tracking.mjs
+          git diff --exit-code HEAD -- openclaw.plugin.json dist/control-ui
+          npm test
+          npm pack --dry-run
+          npx --yes clawhub@0.28.0 package validate . --out "$RUNNER_TEMP/canva-inspector" 2>&1 | tee "$RUNNER_TEMP/canva-clawhub-validation.log"
+          node scripts/check-clawhub-summary.mjs "$RUNNER_TEMP/canva-clawhub-validation.log"
+          npx --yes clawhub@0.28.0 package publish . --family code-plugin --owner komelt --version "$VERSION" --source-repo "$SOURCE_REPO" --source-commit "$SOURCE_COMMIT" --source-ref "$SOURCE_REF" --dry-run
+
+          state_dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/clawhub.XXXXXX")
+          export CLAWHUB_CONFIG_PATH="$state_dir/config.json"
+          cleanup_clawhub() { rm -rf "$state_dir"; }
+          trap cleanup_clawhub EXIT
+          npx --yes clawhub@0.28.0 --no-input login --token "$CLAWHUB_TOKEN"
+          inspect_err="$state_dir/inspect.stderr"
+          inspect_json="$state_dir/inspect.json"
+          if npx --yes clawhub@0.28.0 package inspect "$PACKAGE_NAME" --version "$VERSION" --json >"$inspect_json" 2>"$inspect_err"; then
+            node -e 'const fs=require("fs"),p=JSON.parse(fs.readFileSync(process.argv[1],"utf8")),v=process.env.VERSION,n=process.env.PACKAGE_NAME,r=process.env.SOURCE_REPO,c=process.env.SOURCE_COMMIT;if(p.version?.version!==v||(p.package?.name&&p.package.name!==n)||p.package?.verification?.sourceCommit!==c||String(p.package?.verification?.sourceRepo||"").toLowerCase()!==r.toLowerCase())throw Error("Published package metadata mismatch")' "$inspect_json"
+          else
+            status=$?
+            if grep -Fq 'Package not found or not visible to this account' "$inspect_err" || grep -Fq 'Version not found' "$inspect_err"; then
+              npx --yes clawhub@0.28.0 package publish . --family code-plugin --owner komelt --version "$VERSION" --source-repo "$SOURCE_REPO" --source-commit "$SOURCE_COMMIT" --source-ref "$SOURCE_REF" --wait
+            else
+              cat "$inspect_err" >&2
+              exit "$status"
+            fi
+          fi
+      - name: Reconcile Gitea release
+        env:
+          TOKEN: ${{ secrets.GITEA_TOKEN }}
+          API: ${{ gitea.api_url }}
+          REPO: ${{ gitea.repository }}
+          TAG: ${{ gitea.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$TOKEN"
+          tmp_dir=${RUNNER_TEMP:-/tmp}
+          code=$(curl -sS -o "$tmp_dir/release.json" -w '%{http_code}' -H "Authorization: token $TOKEN" "$API/repos/$REPO/releases/tags/$TAG")
+          if [ "$code" = 200 ]; then exit 0; fi
+          [ "$code" = 404 ] || { echo "Gitea release lookup failed ($code)." >&2; exit 1; }
+          jq -n --arg tag "$TAG" '{tag_name:$tag,name:$tag,body:"Published via automated release workflow."}' > "$tmp_dir/release.json"
+          curl -fsS -X POST -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' --data-binary @"$tmp_dir/release.json" "$API/repos/$REPO/releases" >/dev/null
+      - name: Reconcile GitHub release
+        env:
+          TOKEN: ${{ secrets.GH_MIRROR_TOKEN }}
+          REPO: KomelT/canva-openclaw
+          TAG: ${{ gitea.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$TOKEN"
+          tmp_dir=${RUNNER_TEMP:-/tmp}
+          code=$(curl -sS -o "$tmp_dir/release.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "https://api.github.com/repos/$REPO/releases/tags/$TAG")
+          if [ "$code" = 200 ]; then exit 0; fi
+          [ "$code" = 404 ] || { echo "GitHub release lookup failed ($code)." >&2; exit 1; }
+          jq -n --arg tag "$TAG" '{tag_name:$tag,name:$tag,body:"Published via automated release workflow."}' > "$tmp_dir/release.json"
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary @"$tmp_dir/release.json" "https://api.github.com/repos/$REPO/releases" >/dev/null

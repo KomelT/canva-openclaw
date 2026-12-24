@@ -1,5 +1,5 @@
 {
-  "name": "@podjetniclaw/openclaw-canva",
+  "name": "@komelt/canva",
   "version": "0.2.0",
   "type": "module",
   "description": "Canva OAuth and MCP integration for OpenClaw",
@@ -32,6 +32,9 @@
     "controlUi": "./src/control-ui-entry.js",
     "compat": {
       "pluginApi": ">=2026.3.24-beta.2"
+    },
+    "build": {
+      "openclawVersion": "2026.12.14"
     }
   },
   "main": "./index.js",

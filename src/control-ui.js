@@ -120,8 +120,10 @@ function mountCanvaPage(container, initialContext, timerApi = globalThis) {
       page.append(error);
     }
 
-    if (status?.connected) {
-      const connected = element('p', 'Connected to Canva. Disconnect locally removes this OpenClaw profile’s stored token; it does not revoke the token with Canva.', 'canva-control-ui__status');
+    if (status?.state === 'connected' || status?.connected || status?.state === 'mcp_unavailable') {
+      const connected = element('p', status?.state === 'mcp_unavailable'
+        ? 'Canva is connected, but Canva MCP is currently unavailable.'
+        : 'Connected to Canva. Disconnect locally removes this OpenClaw profile’s stored token; it does not revoke the token with Canva.', 'canva-control-ui__status');
       connected.setAttribute('role', 'status');
       page.append(connected);
       if (canWrite(host)) {
@@ -131,22 +133,36 @@ function mountCanvaPage(container, initialContext, timerApi = globalThis) {
       signOut.addEventListener('click', () => void signOutCanva());
       page.append(signOut);
       }
+      if (status?.state === 'mcp_unavailable') {
+        const retry = element('button', 'Retry MCP status', 'btn');
+        retry.type = 'button';
+        retry.disabled = busy !== null;
+        retry.addEventListener('click', () => void requestStatus(true));
+        page.append(retry);
+      }
       return;
     }
 
-    const disconnected = element('p', 'Not connected to Canva.', 'canva-control-ui__status');
+    const state = status?.state ?? 'not_connected';
+    const disconnected = element('p', state === 'expired'
+      ? 'Your Canva sign-in has expired.'
+      : state === 'mcp_unavailable'
+        ? 'Canva is connected, but Canva MCP is currently unavailable.'
+        : 'Not connected to Canva.', 'canva-control-ui__status');
     disconnected.setAttribute('role', 'status');
     page.append(disconnected);
     if (canWrite(host)) {
-      const signIn = element('button', busy === 'connect' ? 'Signing in…' : 'Sign in', 'btn primary');
-      signIn.type = 'button';
-      signIn.disabled = busy !== null;
-      signIn.addEventListener('click', () => void signInToCanva());
-      page.append(signIn);
+      if (state !== 'mcp_unavailable') {
+        const signIn = element('button', busy === 'connect' ? 'Signing in…' : state === 'expired' ? 'Sign in again' : 'Sign in', 'btn primary');
+        signIn.type = 'button';
+        signIn.disabled = busy !== null;
+        signIn.addEventListener('click', () => void signInToCanva());
+        page.append(signIn);
+      }
     } else page.append(element('p', 'Canva connection changes require write access.', 'canva-control-ui__muted'));
 
-    if (authorizationUrl) {
-      const refresh = element('button', 'Refresh connection status', 'btn');
+    if (state === 'mcp_unavailable' || authorizationUrl) {
+      const refresh = element('button', state === 'mcp_unavailable' ? 'Retry MCP status' : 'Refresh connection status', 'btn');
       refresh.type = 'button';
       refresh.disabled = busy !== null;
       refresh.addEventListener('click', () => void requestStatus(true));
@@ -180,9 +196,10 @@ function mountCanvaPage(container, initialContext, timerApi = globalThis) {
     try {
       const result = await host.request('canva.status', {});
       if (!live() || generation !== requestGeneration || connectionKey() !== key) return;
-      status = { connected: result?.connected === true };
+      status = { state: ['connected', 'not_connected', 'expired', 'mcp_unavailable'].includes(result?.state)
+        ? result.state : result?.connected === true ? 'connected' : 'not_connected' };
       statusError = false;
-      if (status.connected) {
+      if (status.state === 'connected') {
         authorizationUrl = undefined;
         stopPolling();
       }

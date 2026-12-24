@@ -108,7 +108,7 @@ function makeHost(options = {}) {
       if (method === 'canva.status') {
         if (statusPromises?.length) return statusPromises.shift().promise;
         if (statusPromise) return statusPromise.promise;
-        return { connected: connectedToCanva };
+         return options.statusResult ?? { connected: connectedToCanva };
       }
       if (method === 'canva.connect') return { authorizationUrl: options.authorizationUrl ?? 'https://www.canva.com/api/oauth/authorize?state=ok' };
       if (method === 'canva.signout') {
@@ -210,6 +210,22 @@ test('status request renders exact Sign in and connected Sign out states', async
   assert.ok(nodeWithText(connectedRoot, 'Disconnect locally'));
   assert.match(connectedRoot.textContent, /Connected to Canva/);
   connectedView.dispose();
+});
+
+test('status UI distinguishes expired login from MCP outage and offers safe actions', async () => {
+  for (const [statusResult, message, action] of [
+    [{ state: 'expired', connected: false }, 'Your Canva sign-in has expired.', 'Sign in again'],
+    [{ state: 'mcp_unavailable', connected: false }, 'Canva is connected, but Canva MCP is currently unavailable.', 'Retry MCP status'],
+  ]) {
+    const fixture = makeHost({ statusResult });
+    const root = new FakeNode('main');
+    const view = mountCanvaPage(root, contextFor(fixture.host));
+    await flush();
+    assert.ok(nodeWithText(root, message));
+    assert.ok(nodeWithText(root, action));
+    assert.equal(root.textContent.includes('Not connected to Canva.'), false);
+    view.dispose();
+  }
 });
 
 test('Sign in calls canva.connect and safely opens validated Canva URL', async () => {
@@ -442,7 +458,7 @@ test('backend canva.status authorizes current person and returns no token fields
   const transactionStore = { registerIfAbsent: async () => true, consume: async () => null, register: async () => {} };
   const api = {
     pluginConfig: { clientId: 'id', clientSecret: 'secret' },
-    runtime: { state: { openKeyedStoreV2: (options) => options.namespace === 'canva-tokens' ? tokenStore : transactionStore }, config: { current: () => ({ gateway: { publicOrigin: 'https://example.test' } }) } },
+   runtime: { state: { openKeyedStoreV2: (options) => options.namespace === 'canva-tokens' ? tokenStore : transactionStore }, fetch: async (_url, request) => ({ ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: JSON.parse(request.body).id, result: JSON.parse(request.body).method === 'initialize' ? { protocolVersion: '2025-03-26', capabilities: {} } : { tools: [] } }), headers: { get: () => null } }), config: { current: () => ({ gateway: { publicOrigin: 'https://example.test' } }) } },
     registerGatewayMethod: (name, handler, options) => methods.set(name, { handler, options }),
     registerMcpServerConnectionResolver: () => {},
     registerHttpRoute: () => {},
@@ -452,14 +468,14 @@ test('backend canva.status authorizes current person and returns no token fields
   assert.equal(status.options.scope, 'operator.read');
   let response;
   await status.handler({ respond: (ok, payload) => { response = { ok, payload }; } });
-  assert.deepEqual(response, { ok: true, payload: { connected: true } });
-  assert.deepEqual(authorityEvents, ['assert', 'lookup', 'revalidate', 'assert']);
+   assert.deepEqual(response, { ok: true, payload: { connected: true, state: 'connected' } });
+  assert.deepEqual(authorityEvents, ['assert', 'lookup', 'lookup', 'revalidate', 'assert']);
   assert.equal(JSON.stringify(response).includes('secret'), false);
 
   currentRow = undefined;
   authorityEvents.length = 0;
   await status.handler({ respond: (ok, payload) => { response = { ok, payload }; } });
-  assert.deepEqual(response, { ok: true, payload: { connected: false } });
+   assert.deepEqual(response, { ok: true, payload: { connected: false, state: 'not_connected' } });
   assert.deepEqual(authorityEvents, ['assert', 'lookup', 'revalidate', 'assert']);
 
   identity = null;

@@ -134,9 +134,9 @@
     "navigation"
   ],
   "controlUi": {
-    "entry": "dist/control-ui/54301e6f4bb63f3ed14b39ff2aba1b738570daff/index.js",
+    "entry": "dist/control-ui/8dc1311fe46a92790f1993f2b434a8f85fe08e14/index.js",
     "styles": [
-      "dist/control-ui/54301e6f4bb63f3ed14b39ff2aba1b738570daff/index.css"
+      "dist/control-ui/8dc1311fe46a92790f1993f2b434a8f85fe08e14/index.css"
     ]
   },
   "contracts": {
