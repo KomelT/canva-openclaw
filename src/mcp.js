@@ -7,6 +7,7 @@ export async function resolveCanvaConnection({store,context,clientId,clientSecre
 // This performs only MCP initialize and tools/list; it never executes a tool and never retries.
 const MCP_PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05', '2024-10-07'];
 const MCP_MAX_RESPONSE_BYTES = 256 * 1024;
+class ResponseTooLarge extends Error {}
 const MCP_MAX_SESSION_LENGTH = 512;
 
 function responseHeader(response, name) {
@@ -16,13 +17,13 @@ function responseHeader(response, name) {
 async function boundedResponseBody(response, contentType, signal, expectedId) {
   if (typeof response.text !== 'function' && typeof response.json === 'function') {
     const value = await response.json();
-    if (JSON.stringify(value).length > MCP_MAX_RESPONSE_BYTES) throw Error('MCP response too large');
+    if (Buffer.byteLength(JSON.stringify(value)) > MCP_MAX_RESPONSE_BYTES) throw new ResponseTooLarge();
     return value;
   }
   const reader = response.body?.getReader?.();
   if (!reader) {
     const text = await response.text();
-    if (text.length > MCP_MAX_RESPONSE_BYTES) throw Error('MCP response too large');
+    if (Buffer.byteLength(text) > MCP_MAX_RESPONSE_BYTES) throw new ResponseTooLarge();
     return JSON.parse(text);
   }
   const decoder = new TextDecoder();
@@ -36,7 +37,7 @@ async function boundedResponseBody(response, contentType, signal, expectedId) {
       if (next.done) break;
       const chunk = next.value instanceof Uint8Array ? next.value : new Uint8Array(next.value);
       bytes += chunk.byteLength;
-      if (bytes > MCP_MAX_RESPONSE_BYTES) throw Error('MCP response too large');
+      if (bytes > MCP_MAX_RESPONSE_BYTES) throw new ResponseTooLarge();
       buffer += decoder.decode(chunk, { stream: true });
       if (!isSse) continue;
       const lines = buffer.split(/\r?\n/);
@@ -86,7 +87,10 @@ export async function probeCanvaMcp(connection,{fetchImpl=globalThis.fetch,timeo
     }
     let body;
     try { body = await boundedResponseBody(response, responseHeader(response, 'content-type') ?? '', controller.signal, id); }
-    catch { return { unavailable:true }; }
+    catch (error) {
+      if (method === 'tools/list' && error instanceof ResponseTooLarge) return { oversized:true };
+      return { unavailable:true };
+    }
     if (!body || body.jsonrpc !== '2.0' || body.id !== id || body.error || !body.result || typeof body.result !== 'object') return { unavailable:true };
     return body;
   };
@@ -100,6 +104,7 @@ export async function probeCanvaMcp(connection,{fetchImpl=globalThis.fetch,timeo
     const announced = await call('notifications/initialized',{});
     if (announced.auth || announced.unavailable) return {ok:false,reason:announced.auth?'expired':'unavailable'};
     const listed = await call('tools/list',{},2);
+    if (listed.oversized) return {ok:false,reason:'tools_list_too_large'};
     if (listed.auth) return {ok:false,reason:'expired'};
     return Array.isArray(listed.result?.tools) ? {ok:true} : {ok:false,reason:'unavailable'};
   } catch {
@@ -133,5 +138,6 @@ export async function inspectCanvaConnection({store,context,clientId,clientSecre
   const current=await store.lookup(id);
   if (!current?.accessToken) return {state:'not_connected'};
   if (current.generation!==snapshot.generation || (probe.reason==='expired' && current.accessToken!==snapshot.accessToken)) return {state:'mcp_unavailable'};
+  if (probe.reason==='tools_list_too_large') return {state:'mcp_unverified'};
   return {state:probe.ok?'connected':probe.reason==='expired'?'expired':'mcp_unavailable'};
 }

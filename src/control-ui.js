@@ -120,8 +120,11 @@ function mountCanvaPage(container, initialContext, timerApi = globalThis) {
       page.append(error);
     }
 
-    if (status?.state === 'connected' || status?.connected || status?.state === 'mcp_unavailable') {
-      const connected = element('p', status?.state === 'mcp_unavailable'
+    const unverified = status?.state === 'mcp_unverified';
+    if (unverified || status?.state === 'connected' || status?.connected || status?.state === 'mcp_unavailable') {
+      const connected = element('p', unverified
+        ? 'Canva sign-in saved. MCP access is unverified because the tool list exceeded the status check size limit.'
+        : status?.state === 'mcp_unavailable'
         ? 'Canva is connected, but Canva MCP is currently unavailable.'
         : 'Connected to Canva. Disconnect locally removes this OpenClaw profile’s stored token; it does not revoke the token with Canva.', 'canva-control-ui__status');
       connected.setAttribute('role', 'status');
@@ -133,7 +136,7 @@ function mountCanvaPage(container, initialContext, timerApi = globalThis) {
       signOut.addEventListener('click', () => void signOutCanva());
       page.append(signOut);
       }
-      if (status?.state === 'mcp_unavailable') {
+      if (unverified || status?.state === 'mcp_unavailable') {
         const retry = element('button', 'Retry MCP status', 'btn');
         retry.type = 'button';
         retry.disabled = busy !== null;
@@ -196,10 +199,10 @@ function mountCanvaPage(container, initialContext, timerApi = globalThis) {
     try {
       const result = await host.request('canva.status', {});
       if (!live() || generation !== requestGeneration || connectionKey() !== key) return;
-      status = { state: ['connected', 'not_connected', 'expired', 'mcp_unavailable'].includes(result?.state)
+      status = { state: ['connected', 'not_connected', 'expired', 'mcp_unavailable', 'mcp_unverified'].includes(result?.state)
         ? result.state : result?.connected === true ? 'connected' : 'not_connected' };
       statusError = false;
-      if (status.state === 'connected') {
+      if (status.state === 'connected' || status.state === 'mcp_unverified') {
         authorizationUrl = undefined;
         stopPolling();
       }

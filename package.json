@@ -1,6 +1,6 @@
 {
   "name": "@komelt/canva",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "description": "Canva OAuth and MCP integration for OpenClaw",
   "files": [
