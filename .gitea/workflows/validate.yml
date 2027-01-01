@@ -35,7 +35,14 @@ jobs:
           npm run build
           # Reap the deliberately orphaned build after wrapper-only SIGKILL, even under a non-reaping PID 1.
           reaper=$(mktemp -d "$RUNNER_TEMP/canva-tini.XXXXXX")
-          (cd "$reaper" && apt-get download tini && dpkg-deb -x tini_*.deb .)
+          (
+            cd "$reaper"
+            mkdir -p lists/partial cache/archives/partial
+            apt_opts=(-o "Dir::State::lists=$reaper/lists" -o "Dir::Cache=$reaper/cache" -o Acquire::Languages=none)
+            apt-get "${apt_opts[@]}" update
+            apt-get "${apt_opts[@]}" download tini
+            dpkg-deb -x tini_*.deb .
+          )
           "$reaper/usr/bin/tini" -s -- node scripts/test-build.mjs
           node scripts/check-generated-tracking.mjs
           node scripts/check-package.mjs
