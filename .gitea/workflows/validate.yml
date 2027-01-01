@@ -33,7 +33,10 @@ jobs:
           set -euo pipefail
           find . -path ./node_modules -prune -o -path ./.git -prune -o -name '*.js' -type f -print0 | xargs -0 -n1 node --check
           npm run build
-          node scripts/test-build.mjs
+          # Reap the deliberately orphaned build after wrapper-only SIGKILL, even under a non-reaping PID 1.
+          reaper=$(mktemp -d "$RUNNER_TEMP/canva-tini.XXXXXX")
+          (cd "$reaper" && apt-get download tini && dpkg-deb -x tini_*.deb .)
+          "$reaper/usr/bin/tini" -s -- node scripts/test-build.mjs
           node scripts/check-generated-tracking.mjs
           node scripts/check-package.mjs
           git diff --exit-code -- dist openclaw.plugin.json || { echo 'Build produced stale generated files'; exit 1; }
