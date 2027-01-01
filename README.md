@@ -3,7 +3,7 @@
 Display name: **Canva**. Uses the real Canva MCP server at https://api.canva.com/connect/v1/mcp and OAuth authorization-code + PKCE S256. The integration follows Canva protected-resource metadata (https://api.canva.com/.well-known/oauth-protected-resource/connect/v1/mcp) and authorization-server metadata (https://www.canva.com/.well-known/oauth-authorization-server).
 
 ## Setup
-Register https://claw.podjetni.si/oauth/mcp/canva/callback as the exact Canva redirect URL. The callback route is exactly /oauth/mcp/canva/callback and is registered through the auth plugin; nginx/auth proxy must allow this exact callback path through. An already-authenticated browser currently passes this route, but proxy behavior must be verified in each deployment. No prefix route is used.
+Register the exact Canva redirect URL for your Gateway, for example `https://gateway.example.org/oauth/mcp/canva/callback`. Replace `https://gateway.example.org` with your own public Gateway origin. The callback route is exactly /oauth/mcp/canva/callback and is registered through the auth plugin; nginx/auth proxy must allow this exact callback path through. An already-authenticated browser currently passes this route, but proxy behavior must be verified in each deployment. No prefix route is used.
 
 Start from Control UI → Pages → Canva → **Sign in**, or ask the assistant for the **Connect Canva** link (`canva_connect_link`). The tool returns the Gateway’s Canva page, not a Canva OAuth URL. Open the link in your own signed-in browser; OAuth only starts when you click Sign in. The write-authorized `canva.connect` Gateway method starts OAuth for the currently authenticated person.
 
