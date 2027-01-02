@@ -29,8 +29,17 @@ async function boundedResponseBody(response, contentType, signal, expectedId) {
   const decoder = new TextDecoder();
   let bytes = 0;
   let buffer = '';
-  let eventData = '';
+  const eventData = [];
+  let afterCR = false;
   const isSse = contentType?.toLowerCase().includes('text/event-stream');
+  function dispatch() {
+    if (!eventData.length) return;
+    const data = eventData.join('\n');
+    eventData.length = 0;
+    if (!data.trim()) return;
+    const value = JSON.parse(data);
+    if (value?.id === expectedId) return value;
+  }
   try {
     while (!signal.aborted) {
       const next = await reader.read();
@@ -38,22 +47,26 @@ async function boundedResponseBody(response, contentType, signal, expectedId) {
       const chunk = next.value instanceof Uint8Array ? next.value : new Uint8Array(next.value);
       bytes += chunk.byteLength;
       if (bytes > MCP_MAX_RESPONSE_BYTES) throw new ResponseTooLarge();
-      buffer += decoder.decode(chunk, { stream: true });
-      if (!isSse) continue;
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? '';
-      for (const line of lines) {
-        if (line.startsWith('data:')) eventData += line.slice(5).trimStart();
-        else if (line === '' && eventData) {
-          const value = JSON.parse(eventData);
-          eventData = '';
-          if (value && typeof value === 'object' && value.id === expectedId) return value;
+      const text = decoder.decode(chunk, { stream: true });
+      if (!isSse) { buffer += text; continue; }
+      // Dispatch CR immediately, even on a stream that stays open. Swallow only its paired LF.
+      for (const char of text) {
+        const pairedLF = afterCR && char === '\n';
+        afterCR = char === '\r';
+        if (pairedLF) continue;
+        if (!afterCR && char !== '\n') { buffer += char; continue; }
+        if (buffer === '') {
+          const value = dispatch();
+          if (value) return value;
+        } else if (buffer === 'data' || buffer.startsWith('data:')) {
+          eventData.push(buffer.slice(5).replace(/^ /, ''));
         }
+        buffer = '';
       }
     }
-    if (isSse && eventData) {
-      const value = JSON.parse(eventData);
-      if (value?.id === expectedId) return value;
+    if (isSse) {
+      const value = dispatch();
+      if (value) return value;
     }
     if (isSse) throw Error('MCP response did not contain an event');
     return JSON.parse(buffer + decoder.decode());
